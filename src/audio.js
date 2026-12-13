@@ -5,6 +5,7 @@
 // first touch, and the game is complete with the sound off.
 
 import { ST } from './sim.js';
+import { FEEL } from './config.js';
 
 const FILES = { click: 'click', footstep: 'footstep', thud: 'thud', forest: 'ambience_forest', wind: 'ambience_wind', town: 'ambience_neighbourhood' };
 const NOTE = (n) => 440 * 2 ** ((n - 69) / 12);
@@ -37,7 +38,7 @@ export class Sound {
     for (const k in FILES) this._load(k, FILES[k]);
     this._organBus(); this.synth = {};
     // build the synthesised loops one at a time after the tap, so the first tap answers at once
-    const jobs = [['engine', () => this._engineBuf(), () => this._engine()], ['reel', () => this._reelBuf(), () => this._loopBuf('reel', this.synth.reel, 'highpass', 900)], ['scrape', () => this._scrapeBuf(), () => this._loopBuf('scrape', this.synth.scrape, 'bandpass', 1300)],
+    const jobs = [['engine', () => this._engineBuf(), () => this._engine()], ['reel', () => this._reelBuf(), () => this._loopBuf('reel', this.synth.reel, 'highpass', 900)], ['scrape', () => this._scrapeBuf(), () => this._loopBuf('scrape', this.synth.scrape, 'bandpass', 1300)], ['blade', () => this._bladeBuf(), () => this._loopBuf('blade', this.synth.blade, 'bandpass', 1500)],
       ['crowd', () => this._crowdBuf(6, 1), () => this._loopBuf('crowd', this.synth.crowd, 'lowpass', 2600, true)], ['cheer', () => this._crowdBuf(3.2, 2.4), null]];
     const next = () => { const j = jobs.shift(); if (!j) return; this.synth[j[0]] = j[1](); if (j[2]) j[2](); (window.requestIdleCallback || ((f) => setTimeout(f, 60)))(next); };
     setTimeout(next, 120);
@@ -63,6 +64,8 @@ export class Sound {
   }
   /** A reel mower: fast bright blade clicks over a soft whirr. */
   _reelBuf() { const sr = this.sr, n = sr, b = this.ctx.createBuffer(1, n, sr), d = b.getChannelData(0), clicks = 36; for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * 0.05; for (let k = 0; k < clicks; k++) { const s0 = Math.floor(k * n / clicks); for (let i = 0; i < 260 && s0 + i < n; i++) d[s0 + i] += (Math.random() * 2 - 1) * Math.exp(-i / 50) * (0.6 + Math.random() * 0.3); } return b; }
+  /** A rotary deck: air chopped by the blade, 40 passes a second, so it loops without a seam. Through a band-pass that opens up in long grass. */
+  _bladeBuf() { const sr = this.sr, n = sr, b = this.ctx.createBuffer(1, n, sr), d = b.getChannelData(0); let lp = 0; for (let i = 0; i < n; i++) { const ph = (i / n) * 40 % 1, chop = 0.55 + 0.45 * Math.cos(2 * Math.PI * ph); lp += ((Math.random() * 2 - 1) - lp) * 0.35; d[i] = lp * chop * 0.8; } return b; }
   /** Rake and drag: grit in strokes, a little over a second each. */
   _scrapeBuf() { const sr = this.sr, n = sr * 2, b = this.ctx.createBuffer(1, n, sr), d = b.getChannelData(0); for (let i = 0; i < n; i++) { const ph = (i / n) * 3 % 1, env = Math.sin(Math.PI * Math.min(1, ph * 1.25)) ** 1.5; d[i] = (Math.random() * 2 - 1) * (0.25 + 0.75 * env) * (Math.random() < 0.02 ? 2.2 : 1) * 0.5; } return b; }
   /** A crowd: many short voiced syllables (noise through two formants) spread across the stereo field. */
@@ -99,7 +102,9 @@ export class Sound {
     if (!this.ctx) return;
     switch (type) {
       case 'assign': this.tone(NOTE(76), 0.12, 0.05, 'triangle'); this.tone(NOTE(81), 0.16, 0.05, 'triangle', 0.08); break;
-      case 'stripe': this.tone(NOTE(88), 0.5, 0.035); this.tone(NOTE(95), 0.6, 0.03, 'sine', 0.09); if (d && d.first) [88, 93, 97].forEach((n, i) => this.tone(NOTE(n), 0.7, 0.03, 'sine', 0.18 + i * 0.08)); break;
+      case 'bump': if (!this.play('thud', 0.35, 0.85)) this.burst(150, 0.15, 0.2); break;
+      case 'drivestart': this.tone(NOTE(64), 0.14, 0.04, 'triangle'); this.tone(NOTE(71), 0.2, 0.04, 'triangle', 0.1); break;
+      case 'stripe': if (d && d.hand && d.q < 0.5) { this.tone(NOTE(83), 0.35, 0.025); break; } this.tone(NOTE(88), 0.5, 0.035); if (d && d.rolled && !d.first) this.tone(NOTE(100), 0.5, 0.02, 'sine', 0.16); this.tone(NOTE(95), 0.6, 0.03, 'sine', 0.09); if (d && d.first) [88, 93, 97].forEach((n, i) => this.tone(NOTE(n), 0.7, 0.03, 'sine', 0.18 + i * 0.08)); break;
       case 'jobdone': [81, 85, 88, 93].forEach((n, i) => this.tone(NOTE(n), 0.3, 0.05, 'triangle', i * 0.07)); break;
       case 'collect': case 'returned': if (!this.play('thud', 0.25, 1.3)) this.burst(180, 0.12, 0.2); break;
       case 'cancel': this.tone(NOTE(69), 0.14, 0.04, 'triangle'); break;
@@ -129,8 +134,12 @@ export class Sound {
     let mow = 0, reel = 0, scrape = 0, chalk = 0, steps = 0, drag = 0;
     if (!paused) for (const w of sim.workers) { const working = w.state === ST.WORKING && w.working;
       if (w.equip === 'rider' && (w.moving || w.state === ST.FINISHING)) mow = Math.max(mow, working ? 1 : 0.55); if (w.equip === 'push' && working) reel = 1; if (w.equip === 'rake' && working) scrape = 1; if (w.equip === 'mat' && working) drag = 1; if (w.equip === 'chalker' && working) chalk = 1; if (w.moving && w.equip !== 'rider') steps++; }
-    const now = this.ctx.currentTime, e = this.loops.engine;
-    this._set('engine', mow ? 0.16 + mow * 0.1 : 0, 0.3); if (e) e.s.playbackRate.setTargetAtTime(0.82 + mow * 0.36 + Math.sin(now * 2.7) * 0.015, now, 0.35);
+    const now = this.ctx.currentTime, e = this.loops.engine, dv = !paused && sim.drive;
+    // your own mower: pitch follows the road speed, the engine leans into it under throttle and bogs a little in long grass
+    let blade = 0; if (dv) { const sp = Math.min(1, Math.abs(dv.v) / FEEL.DRIVE_MAX), thr = dv.input ? 1 : 0; this._set('engine', 0.2 + sp * 0.08 + thr * 0.03, 0.12); if (e) e.s.playbackRate.setTargetAtTime(0.78 + sp * 0.6 - dv.load * 0.09 + Math.sin(now * 2.7) * 0.012, now, 0.12);
+      blade = dv.blades ? 0.025 + dv.load * 0.075 : 0; const bl = this.loops.blade; if (bl) bl.f.frequency.setTargetAtTime(1100 + dv.load * 1500, now, 0.08); }
+    else { this._set('engine', mow ? 0.16 + mow * 0.1 : 0, 0.3); if (e) e.s.playbackRate.setTargetAtTime(0.82 + mow * 0.36 + Math.sin(now * 2.7) * 0.015, now, 0.35); }
+    this._set('blade', blade, 0.06);
     this._set('reel', reel * 0.05, 0.1); this._set('scrape', scrape * 0.07 + drag * 0.05, 0.12); if (this.loops.scrape) this.loops.scrape.s.playbackRate.setTargetAtTime(drag ? 0.55 : 1, now, 0.2);
     this.lastTick -= dt; if (chalk && this.lastTick <= 0) { this.lastTick = 0.16; this.burst(4200, 0.03, 0.03, 0, 4); }
     this.lastStep -= dt; if (steps && this.lastStep <= 0) { this.lastStep = 0.34 / Math.min(2, steps); if (!this.play('footstep', 0.07, 0.9 + Math.random() * 0.3)) this.burst(300, 0.04, 0.03); }

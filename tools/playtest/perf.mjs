@@ -16,7 +16,11 @@ if (scenes.includes('day3')) {
   await ev(() => { const g = window.__game.test.game, s = g.sim; s.bucks = 5000; s.buy('crew3'); s.assign('gus', 'mow:outfield', 'classic'); s.assign('frankie', 'drag:skin'); s.assign('pearl', 'chalk:lines'); });
   await ev(() => window.__game.test.advance(12)); await measure('day, 3 crew working');
 }
-if (scenes.includes('drive')) { await ev(() => window.__game.test.drive && window.__game.test.drive.start()); await measure('day, driving'); }
+if (scenes.includes('drive')) {   // you on the mower, turning circles through long grass (blades, clippings, engine), two crew working
+  await ev(() => { const g = window.__game.test.game, s = g.sim; s.workers.forEach((w) => { if (w.job) s.cancel(w.id); }); s.bucks = Math.max(s.bucks, 5000); s.buy('crew3'); s.assign('frankie', 'drag:skin'); s.assign('pearl', 'chalk:lines'); window.__game.test.drive.start('classic'); window.__game.test.drive.ready(); });
+  await page.waitForTimeout(300); await ev(() => { const r = window.__game.test.game.renderer; r.finger = [r.vw * 0.78, r.vh * 0.42]; });
+  await page.waitForTimeout(800); await measure('day, driving + 2 crew'); await ev(() => { window.__game.test.game.renderer.finger = null; window.__game.test.drive.park(); });
+}
 if (scenes.includes('night') || scenes.includes('fireworks')) {
   await ev(() => { const g = window.__game.test.game, s = g.sim; s.workers.forEach((w) => { if (w.job) s.cancel(w.id); }); window.__game.test.finishAll(); s.card = { ...s.card, event: 'fireworks' }; g.openGates(); });
   await page.waitForFunction(() => window.__game.gameday && window.__game.gameday.phase === 'plays', null, { timeout: 120000 });

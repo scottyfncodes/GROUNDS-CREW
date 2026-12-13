@@ -16,6 +16,8 @@ export const CHARS = {
   gus: { bw: 8, th: 5, lh: 3, hw: 6, hh: 4, shirt: PAL.vintageCream, pants: '#4a5a78', boots: PAL.warmCharcoal, cap: PAL.fadedNavy, brim: 2, skin: PAL.skin, tache: '#8d8a84', braces: PAL.brickRed, belly: true, badge: PAL.brassYellow, hair: '#8d8a84' },
   frankie: { bw: 6, th: 4, lh: 3, hw: 6, hh: 4, shirt: '#7fb0c8', pants: '#4b4a52', boots: PAL.warmCharcoal, cap: PAL.sunFadedOrange, brim: 3, skin: PAL.skin, gloves: PAL.vintageCream, tail: '#7a4a2a', cheeks: '#e59a7a' },
   pearl: { bw: 6, th: 5, lh: 5, hw: 5, hh: 4, shirt: PAL.vintageCream, pants: PAL.brickRed, bib: PAL.brickRed, boots: PAL.warmCharcoal, cap: PAL.brassYellow, straw: true, skin: PAL.skinDeep, hair: '#3a2a22' },
+  // you: the head groundskeeper, on the riding mower when you drive it yourself
+  boss: { bw: 7, th: 5, lh: 4, hw: 5, hh: 4, shirt: PAL.brassYellow, pants: PAL.warmCharcoal, boots: PAL.warmCharcoal, cap: PAL.fadedNavy, brim: 3, skin: PAL.skin, badge: PAL.vintageCream, hair: PAL.weatheredWood },
   home: { bw: 6, th: 4, lh: 3, hw: 5, hh: 3, shirt: PAL.vintageCream, pants: PAL.vintageCream, boots: PAL.fadedNavy, cap: PAL.fadedNavy, brim: 2, skin: PAL.skin, stripe: PAL.fadedNavy, number: true },
   away: { bw: 6, th: 4, lh: 3, hw: 5, hh: 3, shirt: '#a9adb3', pants: '#a9adb3', boots: PAL.warmCharcoal, cap: PAL.brickRed, brim: 2, skin: PAL.skinDeep, stripe: PAL.brickRed, number: true },
 };

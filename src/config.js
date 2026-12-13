@@ -36,9 +36,38 @@ export const FEEL = {
   SPRITE_FT: 2,                // one sprite pixel is two feet of world
   PANEL_IN_MS: 160, CAMERA_EASE: 0.12, LIGHT_SECONDS: 5,
   ZOOM_MAX: 4.5,
+  // driving the riding mower yourself
+  DRIVE_MAX: 50,               // top speed, ft/s (the crew's mower runs at 46)
+  DRIVE_ACCEL: 34, DRIVE_BRAKE: 70, DRIVE_COAST: 28,   // ft/s² speeding up, slowing for a turn or a stop, rolling to a stop
+  DRIVE_TURN_R: 12,            // tightest turn, ft: half the deck, so a full-lock U-turn lands on the next lane
+  DRIVE_YAW_MAX: 2.4,          // rad/s: at speed the turn is wider than the tightest, so you slow for corners
+  DRIVE_YAW_ACC: 9,            // rad/s²: how quickly the wheel comes round (the weight in the steering)
+  DRIVE_STEER: 3.2,            // yaw rate per radian of heading error
+  DRIVE_STEADY: 0.045,         // rad: finger wobble smaller than this is ignored, so a held line stays a line
+  DRIVE_ASSIST: 0.9,           // rad/s: a nudge onto a guide line when you are already within a few degrees of it
+  DRIVE_LIFT: 0.7,             // rad/s: turning harder than this, the deck lifts over grass already cut today
+  DRIVE_MAGNET: 6,             // ft: that close to a guide lane's middle, you are drawn onto it
+  DRIVE_SNAP: 0.16,            // rad: with the guide on, a finger this close to a guide line's direction means "along the line"
+  DRIVE_THROTTLE_FT: 46,       // a finger this far ahead of the mower (in ground feet) is full throttle
+  DRIVE_ZOOM: 1.7,             // ride-along camera, times the whole-park scale
+  STRIPE_MIN: 60,              // ft: a straight run at least this long counts as a stripe
+  STRIPE_TURN: 0.6,            // rad: turning further than this from where the run started ends the stripe
+  STRIPE_ROLL: 0.75,           // a stripe scoring this or better is rolled in: deeper, crisper colour
+};
+
+// How mown grass looks: blades lie the way the mower went. The light comes from LIGHT_DIR (on the ground), so
+// blades laid toward it read light and away from it read dark; lanes across the light read in between.
+export const LAY = {
+  LIGHT_DIR: [0.387, 0.922],   // normalised; a little right of straight out to centre field
+  CONTRAST: 0.69,              // tone = 0.5 + dot(lay, light) * CONTRAST, where |lay| is the lay strength
+  CREW: 0.66,                  // how hard a pass lays the blades
+  ROLLED: 1.0,                 // a true hand-cut stripe, rolled in
+  KEEP: 0.55,                  // how much of the previous pass shows through a crossing pass (a checkerboard)
+  NIGHT_FADE: 0.85,            // overnight the lay relaxes a little
 };
 
 export const BLIMP = [0, 0, 15, 30];   // bucks for one, two and three stars
+export const HAND_BONUS = 30;          // the most a hand-cut outfield adds at the gate, scaled by how true the lines are
 export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'drag:skin': 25, 'rake:mound': 10, 'chalk:lines': 20, gate: 30, craft: 70 };
 
 export const UPGRADES = [
@@ -78,8 +107,9 @@ export const PATTERNS = [
   { id: 'diamonds', name: 'Diamonds', needs: 'patterns' },
   { id: 'arcs', name: 'Fan Arcs', needs: 'patterns', only: 'outfield' },
   { id: 'design', name: 'Your design', needs: 'designs', only: 'outfield' },
+  { id: 'freehand', name: 'Your own lines', hidden: true },   // what a hand-cut outfield is called when it follows no pattern
 ];
 export const REQUESTABLE = ['classic', 'diagonal', 'checker'];
 
 export const SAVE_KEY = 'grounds-crew-save';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;

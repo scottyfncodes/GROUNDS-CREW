@@ -68,6 +68,11 @@
     <button class="tab tab--speed" id="speed" type="button" aria-label="Game speed">1×</button>
     <button class="enamel enamel--bar" id="open-gates" type="button">Open gates</button>
   </nav>
+  <nav class="bar drivebar" id="drivebar" aria-label="Driving the mower" hidden>
+    <button class="tab" id="d-guide" type="button" aria-pressed="true" aria-label="Guide lines">Guide</button>
+    <div class="tab readout" role="status" aria-label="Outfield cut and how true your lines run"><span><small>CUT</small><b id="d-cut">0%</b></span><span><small>LINES</small><b id="d-true">–</b></span></div>
+    <button class="enamel enamel--bar" id="d-park" type="button">Park it</button>
+  </nav>
   <aside aria-label="Messages">
   <button class="enamel enamel--skip" id="skip" type="button" hidden>Skip to the final</button>
   <section class="summary" id="summary" aria-label="Day summary" hidden></section>

@@ -2,7 +2,8 @@
 // `work` segments have the tool down (cutting, dragging, chalking), the rest are the links between them.
 
 import { S2, MOUND, HOME, SKIN_R, RG, region, areaAt, chalkPaths, NAV, dist } from './geometry.js';
-import { FEEL } from './config.js';
+import { FEEL, LAY } from './config.js';
+import { lightOf, darkOf } from './surface.js';
 
 export const PATTERN_DIRS = {
   classic: [[0, 1]], diagonal: [[S2, S2]], checker: [[0, 1], [1, 0]], diamonds: [[S2, S2], [-S2, S2]],
@@ -67,26 +68,41 @@ function designPass(inArea, mask, W, from) {
   return segs;
 }
 
+/**
+ * How a pattern lays every point of an area once the crew is done: a unit lay vector. Lanes alternate light and
+ * dark; a second set of passes blends over the first (a checkerboard); arcs alternate; a design lies dark where drawn.
+ * Used for the tidy-up at the end of a job and for the preview, so both match what the passes themselves leave.
+ */
+export function patternLay(areaKey, pattern, W, design = null) {
+  const L = LAY.LIGHT_DIR, up = [0, 1];
+  if (pattern === 'design' && design) { const lt = lightOf(up), dk = darkOf(up); return (x, y) => (design(x, y) ? dk : lt); }
+  const lane = (dir) => { const lt = lightOf(dir), dk = darkOf(dir); return (x, y) => (Math.floor((x * -dir[1] + y * dir[0]) / W) & 1 ? lt : dk); };
+  if (areaKey === 'foul') { const pl = lane([-S2, S2]), pr = lane([S2, S2]); return (x, y) => (x < 0 ? pl(x, y) : pr(x, y)); }
+  if (pattern === 'arcs') return (x, y) => (Math.floor(Math.hypot(x, y) / W) & 1 ? [L[0], L[1]] : [-L[0], -L[1]]);
+  const dirs = PATTERN_DIRS[pattern] || PATTERN_DIRS.classic, p1 = lane(dirs[0]), p2 = dirs[1] ? lane(dirs[1]) : null;
+  if (!p2) return p1;
+  return (x, y) => { const a = p1(x, y), b = p2(x, y), vx = b[0] + a[0] * LAY.KEEP, vy = b[1] + a[1] * LAY.KEEP, m = Math.hypot(vx, vy) || 1; return [vx / m, vy / m]; };
+}
+
 export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null) {
-  let segs = [], parityAt;
-  const lane = (dir) => (x, y) => Math.floor((x * -dir[1] + y * dir[0]) / W) & 1;
+  let segs = [];
+  const layAt = patternLay(areaKey, pattern, W, design);
   if (areaKey === 'foul') {
     const L = lanePass((x, y) => x < 0 && areaAt(x, y) === 'foul', [-S2, S2], W, 1, from);
     const R = lanePass((x, y) => x >= 0 && areaAt(x, y) === 'foul', [S2, S2], W, 1, L.length ? L[L.length - 1].b : from);
-    segs = L.concat(R); const pl = lane([-S2, S2]), pr = lane([S2, S2]); parityAt = (x, y) => (x < 0 ? pl(x, y) : pr(x, y));
+    segs = L.concat(R);
   } else if (pattern === 'design' && design) {
     // a solid ground for the design: every lane mown toward centre field (light), the mower driving back down with its blades up
     const inArea = (x, y) => areaAt(x, y) === areaKey, base = lanePass(inArea, [0, 1], W, 4, from).map((sg) => (sg.b[1] < sg.a[1] ? { ...sg, a: sg.b, b: sg.a } : sg));
-    segs = base.concat(designPass(inArea, design, W, base.length ? base[base.length - 1].b : from)); parityAt = (x, y) => (design(x, y) ? 0 : 1);
-    const linked = link(segs).map((sg) => (sg.work ? sg : { ...sg, fast: true })); return { segs: linked, parityAt };
+    segs = base.concat(designPass(inArea, design, W, base.length ? base[base.length - 1].b : from));
+    const linked = link(segs).map((sg) => (sg.work ? sg : { ...sg, fast: true })); return { segs: linked, layAt };
   } else if (pattern === 'arcs') {
-    segs = arcPass((x, y) => areaAt(x, y) === areaKey, W, from); parityAt = (x, y) => Math.floor(Math.hypot(x, y) / W) & 1;
+    segs = arcPass((x, y) => areaAt(x, y) === areaKey, W, from);
   } else {
     const dirs = PATTERN_DIRS[pattern] || PATTERN_DIRS.classic, inArea = (x, y) => areaAt(x, y) === areaKey;
     dirs.forEach((d, n) => { segs = segs.concat(lanePass(inArea, d, W, n + 1, segs.length ? segs[segs.length - 1].b : from)); });
-    const p1 = lane(dirs[0]), p2 = dirs[1] ? lane(dirs[1]) : null; parityAt = p2 ? (x, y) => p1(x, y) ^ p2(x, y) : p1;
   }
-  return { segs: link(segs), parityAt };
+  return { segs: link(segs), layAt };
 }
 
 export function dragRoute(from = NAV.gateIn) {
@@ -117,12 +133,3 @@ export function chalkRoute() {
 }
 
 export const routeLength = (segs) => segs.reduce((n, s) => n + dist(s.a, s.b), 0);
-
-/** Which shade a mowing pattern gives a point: used for the preview before a job is assigned. */
-export function patternParity(areaKey, pattern, W, design = null) {
-  if (pattern === 'design' && design) return (x, y) => (design(x, y) ? 0 : 1);
-  const lane = (dir) => (x, y) => Math.floor((x * -dir[1] + y * dir[0]) / W) & 1;
-  if (areaKey === 'foul') { const pl = lane([-S2, S2]), pr = lane([S2, S2]); return (x, y) => (x < 0 ? pl(x, y) : pr(x, y)); }
-  if (pattern === 'arcs') return (x, y) => Math.floor(Math.hypot(x, y) / W) & 1;
-  const dirs = PATTERN_DIRS[pattern] || PATTERN_DIRS.classic, p1 = lane(dirs[0]), p2 = dirs[1] ? lane(dirs[1]) : null; return p2 ? (x, y) => p1(x, y) ^ p2(x, y) : p1;
-}

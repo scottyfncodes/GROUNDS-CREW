@@ -20,7 +20,7 @@ export class UI {
     click('start', () => g.start());
     click('tab-crew', () => this.toggle('crew')); click('tab-tasks', () => this.toggle('tasks')); click('tab-shop', () => this.toggle('shop')); click('chip-field', () => this.toggle('tasks'));
     click('settings', () => this.toggle('settings')); click('pause', () => g.togglePause()); click('speed', () => g.cycleSpeed());
-    click('open-gates', () => this.gates()); click('today', () => { this.hideCard(); this.open('tasks'); }); click('skip', () => g.skipGame()); click('recenter', () => { const m = $('recenter').dataset.mode; if (m === 'wide') g.setDirector(false); else if (m === 'follow') g.setDirector(true); else g.renderer.reset(); });
+    click('open-gates', () => this.gates()); click('d-park', () => g.park()); click('d-guide', () => { const d = g.sim.drive; if (d) d.showGuide = !d.showGuide; }); click('today', () => { this.hideCard(); this.open('tasks'); }); click('skip', () => g.skipGame()); click('recenter', () => { const m = $('recenter').dataset.mode; if (m === 'wide') g.setDirector(false); else if (m === 'follow') g.setDirector(true); else g.renderer.reset(); });
     $('sheet').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; g.sound.unlock(); g.sound.click(); this.act(b.dataset.act, b.dataset.arg); });
     $('sheet').addEventListener('input', (e) => { if (e.target.id === 'volume') g.setVolume(e.target.value / 100); });
     $('summary').addEventListener('click', (e) => { if (e.target.closest('#next-day')) { g.sound.click(); g.nextDay(); } else if (e.target.closest('#postcard')) { g.sound.click(); this.postcard(); } });
@@ -58,12 +58,17 @@ export class UI {
       if (c.areas.length > 1) h += `<div class="tabs" role="tablist">${c.areas.map((k) => `<button class="opt" type="button" role="tab" aria-selected="${k === c.area}" data-act="area" data-arg="${k}">${esc(AREAS[k].label)}</button>`).join('')}</div>`;
       if (def.patterned && !active) { const req = c.area === 'outfield' && sim.card.event === 'pattern' ? sim.card.pattern : null; h += `<div class="opts" role="group" aria-label="Mowing pattern">${sim.patternsOwned(c.area).map((p) => p.id === 'design' ? `<button class="opt" type="button" data-act="draw" aria-pressed="${c.pattern === 'design'}"><i class="swatch swatch--design"></i>${countCells(sim.design) ? esc(sim.designName) : 'Draw your own'}${sim.card.event === 'art' ? '<span class="tag">ASKED</span>' : !sim.designsMowed ? '<span class="tag">NEW</span>' : ''}</button>` : `<button class="opt" type="button" aria-pressed="${p.id === c.pattern}" data-act="pattern" data-arg="${p.id}"><i class="swatch swatch--${p.id}"></i>${esc(p.name)}${p.id === req ? '<span class="tag">ASKED</span>' : ''}</button>`).join('')}</div>`; }
       if (active) h += `<p class="sub">${esc(sim.statusOf(active.worker))} (${esc(active.worker.name)})</p><div class="actions"><button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${active.worker.id}">Watch</button><button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${active.worker.id}">Call it off</button></div>`;
-      else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub" style="text-align:center;margin-top:8px">Already paid for today. Do it again for the love of it.</p>`; }
+      else if (def.equip === 'rider') { const dwhy = sim.driveBlocked(c.pattern === 'design' ? 'design' : null), send = why ? esc(why) : `Send ${esc(who.name)}`;
+        h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>Drive it</button></div>`;
+        if (dwhy || why) h += `<p class="why">${esc(dwhy || why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; else if (def.patterned && sim.tutorial < 5) h += `<p class="sub center">Driving yourself, the pattern shows as faint guide lines.</p>`; }
+      else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; }
     } else if (this.kind === 'design') {
       const n = countCells(sim.design), who = c.worker ? sim.worker(c.worker) : sim.freeWorker(), why = sim.blocked('mow:outfield', c.worker || undefined);
       h += this.head('Draw for the blimp', 'Paint with a finger. Pinch to zoom in.') + `<div class="padview" id="padview"><canvas class="pad" id="pad" width="${COLS * 20}" height="${ROWS * 20}" aria-label="Outfield drawing pad. Pinch to zoom."></canvas><div class="padzoom"><button type="button" class="pz" data-act="padzoom" data-arg="out" aria-label="Zoom out">−</button><button type="button" class="pz" data-act="padzoom" data-arg="in" aria-label="Zoom in">+</button></div></div>`;
       h += `<div class="opts" role="group" aria-label="Brush"><button class="opt" type="button" data-act="tool" data-arg="paint" aria-pressed="${c.tool !== 'erase'}">Paint</button><button class="opt" type="button" data-act="tool" data-arg="erase" aria-pressed="${c.tool === 'erase'}">Erase</button>${Object.entries(STAMPS).map(([id, st]) => `<button class="opt" type="button" data-act="stamp" data-arg="${id}">${esc(st.name)}</button>`).join('')}<button class="opt" type="button" data-act="clear">Clear</button></div>`;
-      h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="back">Back</button><button class="enamel" type="button" data-act="mow-design" ${why || !n ? 'disabled' : ''}>${!n ? 'Draw first' : why ? esc(why) : `Send ${esc(who.name)}`}</button></div>`;
+      const dwhy = sim.driveBlocked('design');
+      h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="back">Back</button><button class="enamel enamel--quiet" type="button" data-act="mow-design" ${why || !n ? 'disabled' : ''}>${!n || why ? 'Send the crew' : `Send ${esc(who.name)}`}</button></div><div class="actions"><button class="enamel" type="button" data-act="drive-design" ${dwhy ? 'disabled' : ''}>${!n ? 'Draw first' : 'Drive it yourself'}</button></div>`;
+      if (n && (dwhy || why)) h += `<p class="why">${esc(dwhy || why)}.</p>`;
     } else if (this.kind === 'worker') {
       const w = sim.worker(c.id); h += this.head(w.name, w.bio) + `<p class="set"><span id="w-status">${esc(sim.statusOf(w))}</span></p>`;
       h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${w.id}">${this.game.renderer.follow === w.id ? 'Stop watching' : 'Watch'}</button>${w.job ? `<button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${w.id}">Call it off</button>` : ''}</div>`;
@@ -105,6 +110,8 @@ export class UI {
       case 'clear': sim.setDesign(emptyDesign(), 'Your design'); this.render(); this.drawPad(); this.sync(); break;
       case 'back': { const from = c.from || { areas: ['outfield'], area: 'outfield' }; this.open('area', { ...from, pattern: countCells(sim.design) ? 'design' : sim.patterns.outfield }); break; }
       case 'mow-design': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'mow:outfield', 'design'); if (res.ok) { this.close(); g.saveSoon(); } else this.toast(res.reason); break; }
+      case 'drive': g.drive(c.area === 'outfield' ? c.pattern : sim.patterns.outfield); break;
+      case 'drive-design': g.drive('design'); break;
       case 'assign': { const key = JOB_OF_AREA[c.area], res = sim.assign(c.worker || (sim.freeWorker() || {}).id, key, c.pattern); if (res.ok) { this.close(); g.saveSoon(); } else { this.toast(res.reason); this.render(); } break; }
       case 'cancel': sim.cancel(arg); this.render(); break;
       case 'watch': g.renderer.follow = g.renderer.follow === arg ? null : arg; if (g.renderer.follow) { g.renderer.userMoved = true; this.close(); } else { g.renderer.reset(); this.render(); } break;
@@ -184,17 +191,34 @@ export class UI {
     // one camera chip: back to the whole park, or back to following the crew
     { const r = g.renderer, working = sim.workers.some((w) => w.job), zoomed = r.cam.s > r.home.s * 1.12; let mode = '';
       if (sim.mode === 'day' || sim.mode === 'gameday') { if (r.userMoved || r.follow) mode = 'park'; else if (sim.mode === 'day' && r.director && zoomed) mode = 'wide'; else if (sim.mode === 'day' && !r.director && working) mode = 'follow'; }
-      if (cap || this.toastT > 0 || this.cardT > 0) mode = ''; if (this.cache.cam !== mode) { this.cache.cam = mode; const b = $('recenter'); b.hidden = !mode; b.textContent = mode === 'follow' ? 'Follow the crew' : 'Whole park'; b.dataset.mode = mode; } }
+      if (cap || this.toastT > 0 || this.cardT > 0 || sim.drive) mode = ''; if (this.cache.cam !== mode) { this.cache.cam = mode; const b = $('recenter'); b.hidden = !mode; b.textContent = mode === 'follow' ? 'Follow the crew' : 'Whole park'; b.dataset.mode = mode; } }
     // onboarding prompts: one line, tied to what is on the field
     let prompt = '', hint = null;
-    if (sim.mode === 'day' && !this.kind && !paused && !(this.cardT > 0)) {
-      if (sim.tutorial === 0) { prompt = 'Tap the outfield to get it mowed.'; hint = 'outfield'; }
-      else if (sim.tutorial === 2) { const f = sim.freeWorker(); if (f) { prompt = `${f.name} is free. The infield dirt could use a drag.`; hint = 'skin'; } }
-      else if (sim.tutorial === 3 && sim.doneToday >= 2 && !Object.keys(sim.jobs).length) prompt = 'Open the gates whenever the park looks right.';
-      else if (sim.tutorial >= 4 && sim.designsOpen() && !sim.designsMowed && !sim.jobs['mow:outfield'] && sim.freeWorker()) { prompt = 'New: draw something for the blimp. Tap the outfield.'; hint = 'outfield'; }
+    const dv = sim.drive;
+    if (sim.mode === 'day' && dv && !this.kind && !paused) {
+      const n = sim.hand.list.length, a = cond ? cond.areas : {};
+      if (dv.phase === 'out') prompt = sim.tutorial <= 1 ? 'Rolling out to the grass…' : '';
+      else if (dv.phase === 'drive') {
+        if (sim.tutorial === 1) prompt = 'Hold a finger ahead of the mower to drive. Lift it to stop.';
+        else if (sim.tutorial === 2) prompt = n < 4 ? 'That’s a stripe. Turn at the wall, come back beside it.' : 'Mow it all, or Park it and let the crew finish.';
+        else if (dv.guide === 'design' && dv.showGuide && a.outfield < 0.97) prompt = 'Lay the ground: mow heading out to the wall.';
+        else if (dv.guide === 'design' && dv.showGuide && dv.stage === 'trace' && !sim.mowedDesign) prompt = 'Now drive home over your drawing.';
+        else if (a.outfield >= 0.97 && a.foul >= 0.97) prompt = 'All cut. Park it whenever you like.';
+      }
+    } else if (sim.mode === 'day' && !this.kind && !paused && !(this.cardT > 0)) {
+      const f = sim.freeWorker(), busy = Object.keys(sim.jobs).length;
+      if (sim.tutorial === 0) { prompt = 'Tap the outfield. You’re driving.'; hint = 'outfield'; }
+      else if (sim.tutorial === 3 && f) { if (cond && cond.areas.outfield < 0.97 && !sim.equip.rider && !sim.jobs['mow:outfield']) { prompt = `${f.name} can finish the outfield. Tap it.`; hint = 'outfield'; } else { prompt = `${f.name} is free. The infield dirt could use a drag.`; hint = 'skin'; } }
+      else if (sim.tutorial === 4 && sim.doneToday >= 2 && !busy && !sim.equip.rider) prompt = 'Open the gates whenever the park looks right.';
+      else if (sim.tutorial >= 5 && sim.designsOpen() && !sim.designsMowed && !sim.jobs['mow:outfield'] && !sim.equip.rider) { prompt = 'New: draw something for the blimp. Tap the outfield.'; hint = 'outfield'; }
     } else if (paused && sim.mode === 'day' && !this.kind) prompt = 'Paused. The grass will wait.';
     if (this.promptKey !== prompt) { this.promptKey = prompt; const p = $('prompt'); p.textContent = prompt; p.hidden = !prompt; }
     g.renderer.hint = this.kind ? null : hint;
+    { const on = sim.mode === 'day' && !!dv; if (this.cache.drv !== on) { this.cache.drv = on; $('drivebar').hidden = !on; $('bar').hidden = on; if (on && this.kind && this.kind !== 'settings') this.close(); }
+      if (on) { const a = cond ? cond.areas : { outfield: 0 }; let len = 0, ql = 0; for (const s of sim.hand.list) if (s.of) { len += s.len; ql += s.len * s.q; }
+        this.set('d-cut', `${Math.round(a.outfield * 100)}%`); this.set('d-true', len ? `${Math.round(ql / len * 100)}%` : '–');
+        const home = dv.phase === 'home', guide = dv.showGuide && !!dv.guide; if (this.cache.dh !== home) { this.cache.dh = home; $('d-park').disabled = home; $('d-park').textContent = home ? 'Heading in' : 'Park it'; }
+        if (this.cache.dg !== guide) { this.cache.dg = guide; $('d-guide').setAttribute('aria-pressed', String(guide)); } $('d-guide').hidden = !dv.guide; } }
     if ((this.tick -= dt) <= 0) { this.tick = 0.4; if (this.kind === 'worker') { const s = $('w-status'); if (s) s.textContent = sim.statusOf(sim.worker(this.ctx.id)); } else if (this.kind === 'tasks' || this.kind === 'crew' || (this.kind === 'area' && sim.jobs[JOB_OF_AREA[this.ctx.area]])) this.render(); }
   }
 
