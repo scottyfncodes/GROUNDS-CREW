@@ -30,9 +30,9 @@
 
   <header class="top" id="top" aria-label="Status">
     <div class="chips">
-      <span class="chip" id="chip-day" aria-label="Day">DAY 1</span>
+      <span class="chip chip--day" id="chip-day" role="timer" aria-label="Day 1, 8:00 AM. Gates at 6 PM."><i class="dial" id="dial" aria-hidden="true"><i class="dial-h"></i><i class="dial-m"></i></i><span class="stack"><small id="day-n">DAY 1</small><b id="clock">8:00</b></span></span>
       <span class="chip chip--bucks" id="chip-bucks" aria-label="Grounds Bucks"><i class="gem" aria-hidden="true"></i><b id="bucks">0</b></span>
-      <button class="chip chip--field" id="chip-field" type="button" aria-label="Field condition. Opens the task list."><small>FIELD</small><b id="field">0%</b></button>
+      <button class="chip chip--field" id="chip-field" type="button" aria-label="Field condition. Opens the task list."><span class="stack"><small>FIELD</small><b id="field">0%</b></span></button>
     </div>
     <div class="tools">
       <button class="icon" id="pause" type="button" aria-label="Pause" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-pause" d="M7 5h4v14H7zM13 5h4v14h-4z"/><path class="i-play" d="M8 5l11 7-11 7z"/></svg></button>
@@ -68,6 +68,7 @@
     <button class="tab tab--speed" id="speed" type="button" aria-label="Game speed">1×</button>
     <button class="enamel enamel--bar" id="open-gates" type="button">Open gates</button>
   </nav>
+  <div class="crewstrip" id="crewstrip" aria-label="What the crew is doing while you drive" hidden></div>
   <nav class="bar drivebar" id="drivebar" aria-label="Driving the mower" hidden>
     <button class="tab" id="d-guide" type="button" aria-pressed="true" aria-label="Guide lines">Guide</button>
     <div class="tab readout" role="status" aria-label="Outfield cut and how true your lines run"><span><small>CUT</small><b id="d-cut">0%</b></span><span><small>LINES</small><b id="d-true">–</b></span></div>

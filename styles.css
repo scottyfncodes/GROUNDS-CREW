@@ -180,3 +180,28 @@ body[data-mode="gameday"] #chip-field { pointer-events: none; }
 @media (min-width: 900px) { :root { --t-xs: 14px; --t-s: 16px; --t-m: 18px; --t-l: 22px; } .sheet { margin: 0 auto; } .bar { gap: var(--s3); } }
 @media (max-width: 359px) { .tab { padding: 0 var(--s2); min-width: 46px; font-size: var(--t-s); } .chip { padding: 0 var(--s2); } .enamel--bar { font-size: var(--t-s); padding: 0 var(--s2); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* the day clock: a small dial with the hour until the gates shaded brass, beside the time of day */
+.chip--day { gap: 7px; padding: 0 10px 0 8px; } .chip--field { padding: 0 10px; }
+/* a label over its value, so the status row fits a narrow phone however big the numbers get */
+.stack { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; line-height: 1; gap: 1px; } .stack small { font-size: 10px; letter-spacing: .1em; } .stack b { font-weight: 600; }
+.dial { position: relative; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--navy); background: conic-gradient(from var(--g0, 0deg), rgba(217, 164, 65, .85) 0 var(--gs, 0deg), transparent 0); flex: none; }
+.dial i { position: absolute; left: 50%; bottom: 50%; width: 2px; margin-left: -1px; background: var(--navy); border-radius: 1px; transform-origin: 50% 100%; }
+.dial-h { height: 4px; transform: rotate(var(--h, 0deg)); } .dial-m { height: 6px; opacity: .55; transform: rotate(var(--m, 0deg)); }
+#clock { min-width: 4.6ch; }
+.chip--day[data-late="1"] .dial { border-color: var(--brick); } .chip--day[data-late="1"] #clock { color: var(--brick); }
+/* while you drive: what the crew is doing, one small card each, above the drive bar */
+.crewstrip { position: fixed; left: calc(var(--sal) + var(--s3)); right: calc(var(--sar) + var(--s3)); bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2)); display: flex; gap: var(--s2); justify-content: center; pointer-events: none; }
+.crewchip { pointer-events: auto; flex: 1 1 0; max-width: 168px; min-width: 0; min-height: 44px; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 6px; padding: 4px 8px 6px; background: var(--cream); border: 2px solid var(--navy); border-radius: var(--radius); box-shadow: var(--edge); text-align: left; font: inherit; color: var(--navy); position: relative; overflow: hidden; }
+.crewchip b { font: 600 var(--t-s)/1.1 var(--body); letter-spacing: .02em; } .crewchip span { grid-column: 1 / -1; font-size: var(--t-xs); line-height: 1.15; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crewchip i { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--p, 0) * 100%); background: var(--brass); }
+.crewchip[data-free="1"] { border-color: var(--brick); } .crewchip[data-free="1"] span { color: var(--brick); font-weight: 600; }
+.crewchip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--navy)); }
+body:not([data-mode="day"]) .crewstrip { display: none; }
+/* tomorrow's card on the summary */
+.nextcard { margin: var(--s3) 0 0; padding: var(--s2) var(--s3); border: 2px dashed rgba(43, 58, 85, .35); border-radius: var(--radius); text-align: left; }
+.nextcard small { display: block; font-size: var(--t-xs); letter-spacing: .1em; color: var(--brick); font-weight: 600; } .nextcard b { font: 400 var(--t-m)/1.2 var(--display); } .nextcard p { font-size: var(--t-s); line-height: 1.3; margin-top: 2px; }
+.today em { grid-column: 1 / -1; font-style: normal; font-size: var(--t-xs); font-weight: 600; letter-spacing: .02em; color: var(--green); }
+.seg { display: inline-flex; gap: 6px; } .seg .opt { min-height: 40px; }
+/* a short landscape phone: the crew cards ride in the empty middle of the status row, clear of the field and the stick */
+@media (orientation: landscape) and (max-height: 520px) { .crewstrip { top: calc(var(--sat) + var(--s2)); bottom: auto; left: calc(var(--sal) + 236px); right: calc(var(--sar) + 128px); } .crewchip { min-height: 40px; padding: 3px 8px 5px; } }

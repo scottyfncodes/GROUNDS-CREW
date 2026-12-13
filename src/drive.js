@@ -59,11 +59,13 @@ export class Drive {
       // middle and you are drawn onto it and run true along it; further off, the finger has you exactly
       if (ax) { let best = 9, bg = 0, ba = null; for (const a of ax) for (const sg of [1, -1]) { const g = Math.atan2(a[1] * sg, a[0] * sg), dd = wrap(g - want); if (Math.abs(dd) < Math.abs(best)) { best = dd; bg = g; ba = a; } }
         if (Math.abs(best) < FEEL.DRIVE_SNAP) { const n = this.guide === 'arcs' ? [this.x / (Math.hypot(this.x, this.y) || 1), this.y / (Math.hypot(this.x, this.y) || 1)] : [-ba[1], ba[0]], u = this.x * n[0] + this.y * n[1], W = FEEL.RIDER_WIDTH, off = (Math.floor(u / W) + 0.5) * W - u;
-          if (Math.abs(off) < FEEL.DRIVE_MAGNET) { const fx = Math.cos(bg) * 30 + n[0] * off, fy = Math.sin(bg) * 30 + n[1] * off; want = Math.atan2(fy, fx); } } }
-      e = wrap(want - this.h); thr = this.phase === 'drive' ? clamp((d - 4) / FEEL.DRIVE_THROTTLE_FT, 0, 1) : 0.75; } }
+          if (Math.abs(off) < FEEL.DRIVE_MAGNET) { const fx = Math.cos(bg) * 30 + n[0] * off, fy = Math.sin(bg) * 30 + n[1] * off; want = Math.atan2(fy, fx); } }
+        want = this._uturn(want, target, ax); } else this.turn = null;
+      e = wrap(want - this.h); thr = this.phase === 'drive' ? clamp((d - 4) / FEEL.DRIVE_THROTTLE_FT, 0, 1) : 0.75; } } else this.turn = null;
     // pinned at the wall, the driver backs off a touch and cranks it round, so the turn rate has a floor there
     const raw = e; if (Math.abs(e) < FEEL.DRIVE_STEADY) e = 0;                                        // steady hands
-    const corner = clamp(1 - Math.abs(raw) / (Math.PI * 0.72), 0.26, 1), vt = FEEL.DRIVE_MAX * thr * corner;
+    // into a turn it eases off only to the speed the tightest turn allows, so a U-turn at the wall is one smooth swing, not a stop
+    const floor = (FEEL.DRIVE_YAW_MAX * FEEL.DRIVE_TURN_R) / FEEL.DRIVE_MAX, ae = Math.abs(raw), corner = ae <= FEEL.DRIVE_EASE ? 1 : Math.max(floor, 1 - (1 - floor) * (ae - FEEL.DRIVE_EASE) / (Math.PI / 2 - FEEL.DRIVE_EASE)), vt = FEEL.DRIVE_MAX * thr * corner;
     const acc = vt > this.v ? FEEL.DRIVE_ACCEL : thr > 0 ? FEEL.DRIVE_BRAKE : FEEL.DRIVE_COAST; this.v += clamp(vt - this.v, -acc * dt, acc * dt);
     const wmax = Math.min(FEEL.DRIVE_YAW_MAX, Math.max(Math.abs(this.v) / FEEL.DRIVE_TURN_R, this.pinned > 0 ? 1.3 : 0)); let wd = clamp(e * FEEL.DRIVE_STEER, -wmax, wmax);
     if (ax && Math.abs(raw) < 0.14) { let best = 9, err = 0; for (const a of ax) for (const sg of [1, -1]) { const d = wrap(Math.atan2(a[1] * sg, a[0] * sg) - this.h); if (Math.abs(d) < Math.abs(best)) best = d; } if (Math.abs(best) < 0.07) { err = best; wd += clamp(err * 4, -FEEL.DRIVE_ASSIST, FEEL.DRIVE_ASSIST); } }
@@ -91,6 +93,26 @@ export class Drive {
     b.working = this.blades && this.v > 1;
     this.cutRate += ((dt > 0 ? fresh / dt : 0) - this.cutRate) * Math.min(1, dt * 6); this.load = clamp(this.cutRate / 900, 0, 1);
     if (this.phase === 'drive') this._judge(dt, moved, cut);
+  }
+
+  /**
+   * The turn at the end of a lane. Swing the finger back past the mower and, on a lane guide, it commits to a U-turn
+   * onto the lane on that side (or the one under the finger, if you reach further), taken at the speed the tightest
+   * turn allows and finished onto the new lane's middle. Lifting the finger, or the turn coming round, ends it.
+   */
+  _uturn(want, target, ax) {
+    if (this.guide === 'arcs') return want; const W = FEEL.RIDER_WIDTH;
+    if (!this.turn) {
+      if (Math.abs(wrap(want - this.h)) < FEEL.DRIVE_UTURN || this.v < 5) return want;
+      let a = null; for (const g of ax) if (axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.35) a = g; if (!a) return want;
+      const n = [-a[1], a[0]], u = this.x * n[0] + this.y * n[1], uf = target[0] * n[0] + target[1] * n[1], side = uf >= u ? 1 : -1;
+      const lanes = Math.max(1, Math.round(Math.abs(uf - u) / W)), back = Math.cos(this.h) * a[0] + Math.sin(this.h) * a[1] > 0 ? -1 : 1;
+      this.turn = { n, ut: (Math.floor(u / W) + 0.5 + side * lanes) * W, rx: a[0] * back, ry: a[1] * back };
+    }
+    const t = this.turn, off = t.ut - (this.x * t.n[0] + this.y * t.n[1]), g = Math.atan2(t.ry, t.rx);
+    if (Math.abs(wrap(g - this.h)) < 0.2 && Math.abs(off) < 3) { this.turn = null; return want; }
+    // the new lane, run back the other way, pursued 30 ft ahead: full lock until the heading comes round, then onto its middle
+    return Math.atan2(t.ry * 30 + t.n[1] * off, t.rx * 30 + t.n[0] * off);
   }
 
   /** Whether the blades are down over this texel. Designs: out to centre field lays the ground, home again only over the drawing. */
@@ -156,6 +178,12 @@ export function judgeStripe(pts, guide, prev) {
   else if (guide && GUIDE_AXES[guide]) { let dev = 9; for (const g of GUIDE_AXES[guide]) dev = Math.min(dev, axisDiff(axis, Math.atan2(g[1], g[0]))); align = clamp(1 - dev / 0.105, 0, 1); }
   else if (prev && !prev.arc) align = clamp(1 - axisDiff(axis, prev.ax) / 0.14, 0, 1);
   return { q: straight * (0.55 + 0.45 * align), straight, align, axis, arc, rms };
+}
+
+/** The axis your outfield stripes mostly run along (0..PI, length-weighted), or null if there are none. */
+export function handAxis(list) {
+  let sx = 0, sy = 0; for (const s of list) if (s.of && !s.arc) { sx += Math.cos(2 * s.ax) * s.len; sy += Math.sin(2 * s.ax) * s.len; }
+  return sx || sy ? axisAngle(Math.atan2(sy, sx) / 2) : null;
 }
 
 /** Which pattern the hand-cut stripes add up to: each of a pattern's axes needs stripes covering most of the outfield. */

@@ -16,15 +16,18 @@ export function loadSave() {
  * Bring an older save up to this version, or return null if it is not a save at all. Every version step keeps
  * everything the old one had. v1 → v2: the field's light/dark stripe bit becomes a blade lay (the surface reads the
  * v1 field format itself and gives it the same look), and the onboarding steps were renumbered around driving.
+ * v2 → v3: the day has a clock. A morning save starts at 8; a save from after the morning light had gone starts at noon.
+ * The gates come from the day's card.
  */
 export function migrate(doc) {
   if (!doc || typeof doc !== 'object' || !doc.game || typeof doc.game !== 'object' || !doc.game.field) return null;
   const from = doc.v; let v = from, game = { ...doc.game };
   if (v === 1) { const t = Number.isFinite(game.tutorial) ? game.tutorial : 0; game.tutorial = t >= 4 ? 5 : t === 3 ? 4 : t >= 1 ? 3 : 0; game.hand = []; v = 2; }
+  if (v === 2) { game.clock = game.light === 'afternoon' ? 12 * 60 : 8 * 60; game.watered = 0; game.facts = {}; v = 3; }
   if (v !== SAVE_VERSION) return null;
   return { v, from, at: doc.at, game };
 }
 export function writeSave(game) { const ls = store(); if (!ls) return false; try { ls.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, at: Date.now(), game })); return true; } catch { return false; } }
 export function clearSave() { const ls = store(); if (ls) try { ls.removeItem(SAVE_KEY); } catch { /* nothing to clear */ } }
-export function loadSettings() { const d = { volume: 0.7, muted: false, director: true }; const ls = store(); if (!ls) return d; try { const s = JSON.parse(ls.getItem(SETTINGS_KEY) || '{}'); return { volume: Number.isFinite(s.volume) ? Math.min(1, Math.max(0, s.volume)) : d.volume, muted: s.muted === true, director: s.director !== false }; } catch { return d; } }
+export function loadSettings() { const d = { volume: 0.7, muted: false, director: true, steer: 'under' }; const ls = store(); if (!ls) return d; try { const s = JSON.parse(ls.getItem(SETTINGS_KEY) || '{}'); return { volume: Number.isFinite(s.volume) ? Math.min(1, Math.max(0, s.volume)) : d.volume, muted: s.muted === true, director: s.director !== false, steer: s.steer === 'on' ? 'on' : 'under' }; } catch { return d; } }
 export function writeSettings(s) { const ls = store(); if (ls) try { ls.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* not saved */ } }

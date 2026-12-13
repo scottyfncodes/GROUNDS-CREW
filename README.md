@@ -51,12 +51,21 @@ summary gives you a postcard of the field from above to save or share.
 
 ## The season
 
-Each in-game day is one home game in a 12-game season against five rival clubs. Every night after the first has a
-card: a pattern the visiting manager wants, rain overnight, a scout, Kids' Day, Fireworks Night or a rivalry game.
-Meeting it pays at the gate. How good the field looks raises the Clovers' chance of winning; finish first and a
+Each in-game day is one home game in a 12-game season against five rival clubs. The day runs on a clock from 8 AM:
+the light moves from morning to golden hour, and the gates open by themselves at the card's time (6 PM, or 1 PM for a
+day game). Two groundskeepers can't do everything before then, so you are the extra pair of hands: drive the mower
+yourself, or lay a few stripes and **Park it** for the crew to finish in your pattern. A ready field opened early earns
+a little more.
+
+Every night after the first has a card, dealt so the same one never comes twice running: a pattern the visiting
+manager wants, a drawing for the blimp, TV cameras that want hand-cut stripes, a day game after a cool night (just the
+worn patches to touch up), a heat wave (water the outfield or it browns), a doubleheader with ninety minutes between
+games, a visiting team that wants the infield grass left long, a team photo, an inspector, the band, a scout, Kids' Day,
+Fireworks Night and the rivalry game. Each card says what your hands-on job is that day. Meeting it pays at the gate. How good the field looks raises the Clovers' chance of winning; finish first and a
 pennant banner goes up on the outfield wall for good.
 
 ## Testing hooks
 
-`window.__game` exposes `state`, `day`, `bucks`, `stats` (grass, dirt, lines, field, stripes) and `test`
-(`assign`, `advance`, `finishAll`, `skipGame`) for automated play and captures.
+`window.__game` exposes `state`, `day`, `bucks`, `stats` (grass, dirt, lines, field, stripes), `clock` (minutes, gate,
+light), `crew` (what each groundskeeper is doing), `drive`, `hand` and `test` (`assign`, `advance`, `clockTo`,
+`finishAll`, `skipGame`, `drive.*`) for automated play and captures.

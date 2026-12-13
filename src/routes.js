@@ -1,7 +1,7 @@
 // Route planning: where a tool has to travel to finish an area. A route is a list of straight segments;
 // `work` segments have the tool down (cutting, dragging, chalking), the rest are the links between them.
 
-import { S2, MOUND, HOME, SKIN_R, RG, region, areaAt, chalkPaths, NAV, dist } from './geometry.js';
+import { S2, MOUND, HOME, SKIN_R, RG, region, areaAt, chalkPaths, NAV, dist, FIELDERS } from './geometry.js';
 import { FEEL, LAY } from './config.js';
 import { lightOf, darkOf } from './surface.js';
 
@@ -84,25 +84,38 @@ export function patternLay(areaKey, pattern, W, design = null) {
   return (x, y) => { const a = p1(x, y), b = p2(x, y), vx = b[0] + a[0] * LAY.KEEP, vy = b[1] + a[1] * LAY.KEEP, m = Math.hypot(vx, vy) || 1; return [vx / m, vy / m]; };
 }
 
-export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null) {
+/**
+ * The crew's route for an area in a pattern. `need` (finishing an outfield you started) narrows it to grass still long
+ * ({ long }), the drawing's squares not yet traced ({ untraced }), and lays the lanes your way round ({ flip }).
+ */
+export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null, need = null) {
   let segs = [];
-  const layAt = patternLay(areaKey, pattern, W, design);
+  const ground = pattern === 'ground', layAt = patternLay(areaKey, ground ? 'design' : pattern, W, ground ? () => false : design), long = need ? need.long : () => true, mark = (list, only = !!need) => list.map((sg) => ({ ...sg, flip: need ? need.flip : false, only }));
   if (areaKey === 'foul') {
     const L = lanePass((x, y) => x < 0 && areaAt(x, y) === 'foul', [-S2, S2], W, 1, from);
     const R = lanePass((x, y) => x >= 0 && areaAt(x, y) === 'foul', [S2, S2], W, 1, L.length ? L[L.length - 1].b : from);
     segs = L.concat(R);
-  } else if (pattern === 'design' && design) {
+  } else if ((pattern === 'design' && design) || ground) {
     // a solid ground for the design: every lane mown toward centre field (light), the mower driving back down with its blades up
-    const inArea = (x, y) => areaAt(x, y) === areaKey, base = lanePass(inArea, [0, 1], W, 4, from).map((sg) => (sg.b[1] < sg.a[1] ? { ...sg, a: sg.b, b: sg.a } : sg));
-    segs = base.concat(designPass(inArea, design, W, base.length ? base[base.length - 1].b : from));
+    // ('ground' stops there: you trace the drawing yourself)
+    const inArea = (x, y) => areaAt(x, y) === areaKey, base = mark(lanePass((x, y) => inArea(x, y) && long(x, y), [0, 1], W, 4, from).map((sg) => (sg.b[1] < sg.a[1] ? { ...sg, a: sg.b, b: sg.a } : sg)));
+    segs = ground ? base : base.concat(mark(designPass(need ? (x, y) => inArea(x, y) && need.untraced(x, y) : inArea, design, W, base.length ? base[base.length - 1].b : from), false));
     const linked = link(segs).map((sg) => (sg.work ? sg : { ...sg, fast: true })); return { segs: linked, layAt };
   } else if (pattern === 'arcs') {
-    segs = arcPass((x, y) => areaAt(x, y) === areaKey, W, from);
+    segs = mark(arcPass((x, y) => areaAt(x, y) === areaKey && long(x, y), W, from));
   } else {
+    // a crossing pattern's second set of passes crosses everything, yours included
     const dirs = PATTERN_DIRS[pattern] || PATTERN_DIRS.classic, inArea = (x, y) => areaAt(x, y) === areaKey;
-    dirs.forEach((d, n) => { segs = segs.concat(lanePass(inArea, d, W, n + 1, segs.length ? segs[segs.length - 1].b : from)); });
+    dirs.forEach((d, n) => { segs = segs.concat(mark(lanePass(n ? inArea : (x, y) => inArea(x, y) && long(x, y), d, W, n + 1, segs.length ? segs[segs.length - 1].b : from), !!need && !n)); });
   }
   return { segs: link(segs), layAt };
+}
+
+/** Watering in a heat wave: set a sprinkler at each fielder's patch of the outfield and one in the infield, a slow circle at each. */
+export const SPRINKLERS = [[-150, 245], [0, 300], [150, 245], [0, 112]];
+export function waterRoute() {
+  const segs = []; SPRINKLERS.forEach((c, spot) => { const n = 8; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2; segs.push({ a: [c[0] + Math.sin(a) * 3, c[1] - 6 + Math.cos(a) * 3], b: [c[0] + Math.sin(b) * 3, c[1] - 6 + Math.cos(b) * 3], work: true, spot: i === n - 1 ? spot : null }); } });
+  return { segs: link(segs) };
 }
 
 export function dragRoute(from = NAV.gateIn) {

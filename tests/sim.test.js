@@ -10,7 +10,10 @@ import { FEEL } from '../src/config.js';
 globalThis.btoa ??= (s) => Buffer.from(s, 'binary').toString('base64');
 globalThis.atob ??= (s) => Buffer.from(s, 'base64').toString('binary');
 
-function fresh() { const surface = new Surface(null); surface.initWorn(1948); const events = []; const sim = new Sim(surface, (t, d) => events.push([t, d])); sim.refresh(); sim.start(); return { sim, surface, events }; }
+/** A new park on day 1. Tests about how jobs work keep the gates out of the way; `clock: true` runs the real day clock. */
+function fresh({ clock = false } = {}) { const surface = new Surface(null); surface.initWorn(1948); const events = []; const sim = new Sim(surface, (t, d) => events.push([t, d])); sim.refresh(); sim.start(); if (!clock) sim.gate = Infinity; return { sim, surface, events }; }
+/** Open the gates and skip the game; a doubleheader's first game leads back to work, so open and skip again. */
+const playOut = (sim) => { sim.openGates(); sim.gameday.skip(); if (sim.mode === 'day') { sim.openGates(); sim.gameday.skip(); } };
 const run = (sim, secs) => { for (let i = 0; i < secs / FEEL.SIM_DT; i++) sim.step(FEEL.SIM_DT); };
 const until = (sim, fn, max = 900) => { let t = 0; while (!fn() && t < max) { sim.step(FEEL.SIM_DT); t += FEEL.SIM_DT; } return t; };
 
@@ -94,9 +97,9 @@ test('a pattern request pays only when the outfield is finished in that pattern'
 
 test('a better field wins more often, and a season ends in the standings', () => {
   let goodWins = 0, badWins = 0;
-  for (let d = 1; d <= 40; d++) for (const good of [true, false]) { const { sim, surface } = fresh(); sim.day = d; sim.card = tonight(sim.seed, d); if (good) surface.finishAll(); sim.openGates(); sim.gameday.skip(); if (sim.summary.win) good ? goodWins++ : badWins++; }
+  for (let d = 1; d <= 40; d++) for (const good of [true, false]) { const { sim, surface } = fresh(); sim.day = d; sim.card = tonight(sim.seed, d); if (good) surface.finishAll(); playOut(sim); if (sim.summary.win) good ? goodWins++ : badWins++; }
   assert.ok(goodWins > badWins + 4, `good ${goodWins} vs worn ${badWins}`);
-  const { sim, surface } = fresh(); for (let g = 1; g <= SEASON_GAMES; g++) { surface.finishAll(); sim.openGates(); sim.gameday.skip(); if (g < SEASON_GAMES) sim.nextDay(); }
+  const { sim, surface } = fresh(); for (let g = 1; g <= SEASON_GAMES; g++) { sim.gate = Infinity; surface.finishAll(); playOut(sim); if (g < SEASON_GAMES) sim.nextDay(); }
   assert.equal(sim.summary.seasonOver, true); assert.equal(sim.summary.record.w + sim.summary.record.l, SEASON_GAMES); assert.ok(sim.summary.place >= 1 && sim.summary.place <= 6);
   assert.equal(sim.banners.length, sim.summary.pennant ? 1 : 0); sim.nextDay(); assert.deepEqual(sim.season, { w: 0, l: 0 }); assert.equal(sim.card.season, 2);
 });
@@ -125,7 +128,7 @@ test('stripes alone top out at two stars; a design is only paintable on outfield
 });
 
 // ---- driving the mower yourself ----------------------------------------------------------------------------------
-import { judgeStripe } from '../src/drive.js';
+import { judgeStripe, wrap } from '../src/drive.js';
 import { migrate } from '../src/save.js';
 import { SAVE_VERSION } from '../src/config.js';
 import { readFileSync } from 'node:fs';
@@ -165,7 +168,7 @@ test('the mower has weight and a real turn radius, and the wall stops it', () =>
   const { sim, events } = fresh(); sim.startDrive(null); const d = sim.drive; until(sim, () => d.phase === 'drive', 30);
   // full speed down the middle, then the finger swings hard right: the turn is never tighter than the radius allows
   d.x = 0; d.y = 170; d.h = Math.PI / 2; d.v = FEEL.DRIVE_MAX; d.steer([0, 400]); run(sim, 0.3); const v0 = d.v;
-  let minR = Infinity, ph = d.h; for (let i = 0; i < 60; i++) { d.steer([d.x + 60 * Math.cos(d.h - 1.4), d.y + 60 * Math.sin(d.h - 1.4)]); sim.step(FEEL.SIM_DT); const dh = Math.abs(d.h - ph); if (dh > 1e-4) minR = Math.min(minR, d.v * FEEL.SIM_DT / dh); ph = d.h; }
+  let minR = Infinity, ph = d.h; for (let i = 0; i < 60; i++) { d.steer([d.x + 60 * Math.cos(d.h - 1.4), d.y + 60 * Math.sin(d.h - 1.4)]); sim.step(FEEL.SIM_DT); const dh = Math.abs(wrap(d.h - ph)); if (dh > 1e-4) minR = Math.min(minR, d.v * FEEL.SIM_DT / dh); ph = d.h; }
   assert.ok(v0 > FEEL.DRIVE_MAX * 0.9); assert.ok(minR >= FEEL.DRIVE_TURN_R * 0.98, `turn radius ${minR.toFixed(1)} ft`);
   // lift the finger: it rolls on a little before it stops (weight), it does not stop dead
   d.h = Math.PI / 2; d.x = 0; d.y = 160; d.steer([0, 300]); run(sim, 1.5); const vLift = d.v; d.steer(null); sim.step(FEEL.SIM_DT * 3); assert.ok(d.v > vLift * 0.6, 'coasts'); run(sim, 4); assert.ok(d.v < 0.5, 'then stops');
@@ -231,4 +234,127 @@ test('saves keep the hand-cut field and stripes; a version 1 save loads with not
 test('skipping the game pays the same with a hand-cut outfield', () => {
   const a = fresh(), b = fresh(); for (const s of [a, b]) { s.sim.startDrive('classic'); const d = s.sim.drive; until(s.sim, () => d.phase === 'drive', 30); follow(s.sim, [[-12, 130], [-12, 370], [12, 370], [12, 130]]); s.surface.finishAll(); s.sim.openGates(); }
   until(a.sim, () => a.sim.mode === 'summary', 120); b.sim.gameday.skip(); assert.deepEqual(a.sim.summary, b.sim.summary);
+});
+
+// ---- Phase 2: a clock and too few hands ------------------------------------------------------------------------
+import { cardMet, clockText } from '../src/season.js';
+import { DAY, PAY, EVENTS, LIGHT_WORK } from '../src/config.js';
+import { toneOf as tone, HAND } from '../src/surface.js';
+
+/** Move a fresh park on to a day through real nights, the field finished each evening. */
+function toDay(day, opts) { const f = fresh(opts); while (f.sim.day < day) { f.surface.finishAll(); f.sim.refresh(); playOut(f.sim); f.sim.nextDay(); } if (!opts || !opts.clock) f.sim.gate = Infinity; f.sim.tutorial = 5; return f; }
+/** The classic guide's lanes across the outfield: centre x and the outfield's near and far edge on each. */
+function outfieldLanes() { const W = FEEL.RIDER_WIDTH, out = []; for (let k = -13; k <= 12; k++) { const x = (k + 0.5) * W; let y0 = null, y1 = null; for (let y = 90; y < 420; y++) if ([-11, 0, 11].some((o) => region(x + o, y) === RG.OUTFIELD)) { y0 ??= y; y1 = y; } if (y0 != null) out.push({ x, y0, y1 }); } return out; }
+/** A competent player: thumb held 60 ft up the lane, swung back over the next lane at the wall to turn. Returns seconds per U-turn. */
+function playLanes(sim, n = Infinity, secs = 400) {
+  const d = sim.drive, L = outfieldLanes(), turns = []; let up = true, t = 0; const step = () => { sim.step(FEEL.SIM_DT); t += FEEL.SIM_DT; };
+  until(sim, () => d.phase === 'drive', 30); while (Math.hypot(d.x - L[0].x, d.y - (L[0].y0 - 10)) > 10 && t < secs) { d.steer([L[0].x, L[0].y0 - 10]); step(); }
+  for (let i = 0; i < Math.min(n, L.length) && t < secs; i++) { const l = L[i], s = up ? 1 : -1, end = up ? l.y1 + 4 : l.y0 - 4; while ((end - d.y) * s > 0 && t < secs) { d.steer([l.x, d.y + s * 60]); step(); }
+    const nx = L[i + 1]; if (!nx || i + 1 >= n) break; const t0 = t; let began = false; while (t < secs) { d.steer([nx.x, d.y - s * 30]); step(); if (d.turn) began = true; if (began && !d.turn) break; } turns.push({ secs: t - t0, x: d.x, want: nx.x, h: d.h, up: !up }); up = !up; }
+  d.steer(null); return turns;
+}
+
+test('the clock runs the day: morning light at 8, the gates open by themselves at the card\'s time', () => {
+  const { sim, events } = fresh({ clock: true }); assert.equal(sim.clock, DAY.START); assert.equal(sim.gate, DAY.GATE); assert.equal(sim.light, 'morning'); assert.equal(clockText(sim.clock), '8:00 AM');
+  const t = until(sim, () => sim.mode !== 'day', 400); assert.equal(sim.mode, 'gameday'); assert.ok(Math.abs(t - (DAY.GATE - DAY.START) / DAY.RATE) < 1, `day lasted ${t.toFixed(1)} s`);
+  const g = events.find((e) => e[0] === 'gates'); assert.ok(g && g[1].auto, 'opened by the clock'); assert.ok(events.some((e) => e[0] === 'hour'), 'someone mentions the last hour'); assert.equal(sim.earlyPay(), 0);
+  const mid = fresh({ clock: true }); mid.sim.clock = 14 * 60; const m = mid.sim.sunMix(); assert.ok(m.afternoon > 0.9); mid.sim.clock = 17.9 * 60; assert.ok(mid.sim.sunMix().golden > 0.9, 'golden before the gates');
+});
+
+test('opening early on a ready field earns a small bonus; an unready field earns none', () => {
+  const a = fresh({ clock: true }); a.surface.finishAll(); a.sim.refresh(); a.sim.clock = 15 * 60; a.sim.openGates(); assert.equal(a.sim.earlyMin, 180); assert.equal(a.sim.earlyPay(), DAY.EARLY_MAX); a.sim.gameday.skip();
+  assert.ok(a.sim.summary.rows.some((r) => r.label.startsWith('Gates open early') && r.v === DAY.EARLY_MAX));
+  const b = fresh({ clock: true }); b.surface.finishAll(); b.sim.refresh(); b.sim.clock = DAY.GATE - 40; b.sim.openGates(); assert.equal(b.sim.earlyPay(), DAY.EARLY_PAY, 'one half hour');
+  const c = fresh({ clock: true }); c.sim.clock = 15 * 60; c.sim.openGates(); assert.equal(c.sim.earlyPay(), 0, 'a worn field opened early is not a bonus'); c.sim.gameday.skip(); assert.ok(!c.sim.summary.rows.some((r) => r.label.startsWith('Gates open early')));
+});
+
+test('the cards: never the same two nights running, every season has a drawing, a touch-up and a full cut, and day games open early', () => {
+  for (const seed of [1, 7, 99, 1948, 4242]) { let prev = null; for (let d = 1; d <= 12 * 6; d++) { const c = tonight(seed, d); if (c.event) assert.notEqual(c.event, prev, `seed ${seed} day ${d}`); prev = c.event;
+      if (c.event === 'daygame' || c.event === 'double') { assert.ok(c.gate < DAY.GATE); assert.equal(c.hero, 'touchup'); } if (c.event === 'early') assert.equal(c.gate, 960); }
+    for (let n = 1; n <= 6; n++) { const heroes = new Set(); for (let g = 1; g <= SEASON_GAMES; g++) heroes.add(tonight(seed, (n - 1) * SEASON_GAMES + g).hero); for (const h of ['trace', 'touchup', 'full']) assert.ok(heroes.has(h), `seed ${seed} season ${n} has ${h}`); } }
+  assert.ok(Object.keys(EVENTS).length >= 7 + 8, 'at least eight new cards'); assert.equal(tonight(1948, 6).event, 'fireworks');
+});
+
+test('fireworks, rivalry and the new cards ask for real things', () => {
+  const cond = (o = {}) => { const areas = { outfield: 1, infield: 1, foul: 1, skin: 1, mound: 1, ...o.areas }; return { areas, lines: o.lines ?? 1, field: o.field ?? 1 }; }, met = (event, c, f = {}, pd = {}) => cardMet({ event, at: 900 }, c, pd, f);
+  assert.ok(met('fireworks', cond())); assert.ok(!met('fireworks', cond({ field: 0.85 })));
+  assert.ok(met('rivalry', cond())); assert.ok(!met('rivalry', cond({ areas: { skin: 0.9 } }))); assert.ok(!met('rivalry', cond({ lines: 0.9 })));
+  assert.ok(!met('heat', cond(), { watered: 0 })); assert.ok(met('heat', cond(), { watered: 1 }));
+  assert.ok(!met('tv', cond(), { hand: { share: 0.2, trueness: 1 } }), 'the crew\'s cut is not TV'); assert.ok(met('tv', cond(), { hand: { share: 0.9, trueness: 0.9 } }));
+  assert.ok(met('slow', cond({ areas: { infield: 0.8 } }), { infieldCut: false })); assert.ok(!met('slow', cond({ areas: { infield: 0.8 } }), { infieldCut: true }), 'a visiting team wants the infield grass left long');
+  assert.ok(!met('ace', cond(), { rakedAt: 800 })); assert.ok(met('ace', cond(), { rakedAt: 920 }), 'raked after the ace arrives');
+  assert.ok(met('double', cond({ field: 0.8 }), { gateField: 0.92 })); assert.ok(!met('photo', cond(), {})); assert.ok(met('band', cond())); assert.ok(!met('band', cond({ areas: { foul: 0.9 } })));
+});
+
+test('driving is never the slow option: a clean hand-cut of the outfield takes no more than 1.3 times the crew\'s', () => {
+  const crew = fresh(); crew.sim.assign('gus', 'mow:outfield', 'classic'); const tc = until(crew.sim, () => crew.sim.paid['mow:outfield'], 400);
+  const you = fresh(); you.sim.startDrive('classic'); let tp = 0; const step0 = you.sim.step.bind(you.sim); you.sim.step = (dt) => { step0(dt); if (!you.sim.paid['mow:outfield']) tp += dt; };
+  const turns = playLanes(you.sim); you.sim.refresh();
+  assert.ok(you.sim.paid['mow:outfield'], `outfield ${you.sim.cond.areas.outfield}`); assert.ok(tp <= tc * 1.3, `hand ${tp.toFixed(1)} s vs crew ${tc.toFixed(1)} s`);
+  // the U-turn at the wall lands on the next lane, going the other way, in a couple of seconds
+  assert.ok(turns.reduce((n, t) => n + t.secs, 0) / turns.length < 2.5, 'quick U-turns on average');
+  for (const t of turns) { assert.ok(Math.abs(t.x - t.want) < 4, `landed ${t.x.toFixed(1)} for lane ${t.want}`); assert.ok(t.secs < 4, `turn took ${t.secs.toFixed(2)} s`); assert.ok(Math.sin(t.h) * (t.up ? 1 : -1) > 0.9); }
+  const h = you.sim.handReport(); assert.ok(h.share > 0.9 && h.trueness > 0.85 && h.bonus === 30, JSON.stringify(h));
+});
+
+test('the hand-off: lay a few stripes, park, and a groundskeeper finishes the rest in your pattern and your direction', () => {
+  const { sim, surface } = fresh(); sim.startDrive('classic'); sim.assign('gus', 'drag:skin'); playLanes(sim, 6); sim.parkDrive();
+  const job = sim.jobs['mow:outfield']; assert.ok(job && job.handoff, 'handed off'); assert.equal(job.worker.id, 'frankie'); assert.equal(job.pattern, 'classic'); assert.ok(job.waitRider, 'waits for you to bring the mower back');
+  let waited = false; until(sim, () => { waited ||= sim.statusOf(job.worker) === 'Waiting for the mower'; return !sim.drive; }, 60); assert.ok(waited, 'shown waiting for the mower'); assert.equal(sim.equip.rider, 'frankie', 'the mower passes straight to Frankie');
+  until(sim, () => !sim.jobs['mow:outfield'], 400); sim.refresh(); assert.ok(sim.cond.areas.outfield >= 0.97); assert.equal(sim.outfieldBy, 'You and Frankie'); assert.equal(sim.patternDone.outfield, 'classic');
+  // the lanes keep alternating across the seam between your stripes and hers
+  const L = outfieldLanes(); let mine = 0; for (let i = 0; i + 1 < L.length; i++) { const q = (x) => gy(250) * 1240 + gx(x), a = q(L[i].x), b = q(L[i + 1].x); if (surface.area[a] !== AR.outfield.id || surface.area[b] !== AR.outfield.id) continue;
+    assert.notEqual(tone(surface.lx[a], surface.ly[a]) > 0.5, tone(surface.lx[b], surface.ly[b]) > 0.5, `lanes ${i} and ${i + 1}`); if (surface.stamp[a] >= HAND) mine++; }
+  assert.ok(mine >= 4, 'your lanes are still yours');
+  // a share of the work earns a share of the bonus, and stripes alone stay at two stars
+  const h = sim.handReport(); assert.ok(h.share > 0.15 && h.share < 0.5, `share ${h.share}`); assert.ok(h.bonus > 0 && h.bonus < 30, `bonus ${h.bonus}`); surface.finishAll(); sim.refresh(); assert.equal(sim.blimpStars(), 2);
+});
+
+test('a touch-up morning: only the worn patches need cutting, a quick hand touch-up pays, and light work pays less', () => {
+  const day = [...Array(12)].map((_, i) => i + 1).find((d) => tonight(1948, d).hero === 'touchup'); const { sim, surface } = toDay(day); sim.refresh();
+  assert.ok(sim.cond.areas.outfield < 0.97 && sim.cond.areas.outfield > 0.85, `outfield ${sim.cond.areas.outfield}`); assert.ok(sim.jobPay('mow:outfield') < PAY['mow:outfield'], 'light work, lighter pay'); assert.ok(sim.jobPay('mow:outfield') >= Math.round(PAY['mow:outfield'] * LIGHT_WORK / 5) * 5);
+  sim.startDrive('classic'); const d = sim.drive; until(sim, () => d.phase === 'drive', 30); const t0 = sim.time;
+  for (let n = 0; n < 60 && !sim.paid['mow:outfield']; n++) { let best = null, bd = 1e9; for (let j = 0; j < 1040; j += 6) for (let i = 0; i < 1240; i += 6) { const q = j * 1240 + i; if (surface.area[q] !== AR.outfield.id || surface.rough[q] < 90) continue; const x = wx(i), y = wy(j), dd = Math.hypot(x - d.x, y - d.y); if (dd < bd) { bd = dd; best = [x, y]; } }
+    if (!best) break; const lx = (Math.floor(best[0] / 24) + 0.5) * 24, dn = Math.round((lx + 300) / 24) % 2 === 1; follow(sim, [[lx, best[1] + (dn ? 40 : -40)], [lx, best[1] + (dn ? -40 : 40)]], 20); sim.refresh(); }
+  const secs = sim.time - t0; assert.ok(sim.paid['mow:outfield'], 'paid for the touch-up'); assert.ok(secs > 20 && secs < 100, `touch-up took ${secs.toFixed(1)} s`);
+});
+
+test('a heat wave browns unwatered grass and costs craft; the sprinklers save it', () => {
+  const dry = fresh(); dry.sim.card = { ...dry.sim.card, event: 'heat' }; assert.equal(fresh().sim.blocked('water:grass', 'gus') ? 1 : 0, 1, 'no watering on an ordinary day');
+  dry.surface.finishAll(); dry.sim.refresh(); dry.sim.openGates(); assert.equal(dry.surface.parch, 1); dry.sim.gameday.skip(); assert.ok(dry.sim.summary.rows.some((r) => /browned in the heat/.test(r.label)));
+  const wet = fresh(); wet.sim.card = { ...wet.sim.card, event: 'heat' }; assert.equal(wet.sim.blocked('water:grass', 'gus'), null); assert.ok(wet.sim.assign('gus', 'water:grass').ok); until(wet.sim, () => !wet.sim.jobs['water:grass'], 300);
+  assert.equal(wet.sim.watered, 1); assert.ok(wet.sim.sprinklers.length >= 3, 'sprinkler heads set'); assert.ok(wet.sim.cardMet()); wet.surface.finishAll(); wet.sim.refresh(); wet.sim.openGates(); assert.equal(wet.surface.parch, 0);
+  wet.sim.gameday.skip(); const craft = (s) => s.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v; assert.ok(craft(wet.sim) > craft(dry.sim));
+});
+
+test('a doubleheader: an early game, a short break with fresh wear, then game two; both gates pay', () => {
+  const day = [...Array(12)].map((_, i) => i + 1).find((d) => tonight(1948, d).event === 'double'); const { sim, surface } = toDay(day, { clock: true }); surface.finishAll(); sim.refresh();
+  assert.equal(sim.gate, 780); sim.openGates(); sim.gameday.skip(); assert.equal(sim.mode, 'day', 'back to work between games'); assert.ok(sim.dh); assert.equal(sim.gate - sim.clock, DAY.BETWEEN); sim.refresh();
+  assert.ok(sim.cond.areas.skin < 0.9 && sim.cond.areas.outfield < 0.99, 'the first game left its marks'); const bucks = sim.bucks;
+  sim.assign('gus', 'rake:mound'); sim.assign('frankie', 'drag:skin'); until(sim, () => sim.mode !== 'day', 60); assert.equal(sim.mode, 'gameday', 'game two opens on time'); sim.gameday.skip();
+  const rows = sim.summary.rows.map((r) => r.label); assert.ok(rows.includes('Gate, game two')); assert.ok(rows.some((l) => /exhibition|game one/i.test(l)), rows.join(' / ')); assert.ok(sim.bucks > bucks);
+});
+
+test('version 3 saves keep the clock; a version 2 save becomes a morning or an afternoon', () => {
+  const { sim } = fresh({ clock: true }); run(sim, 30); sim.facts.photo = true; const doc = JSON.parse(JSON.stringify({ v: SAVE_VERSION, at: 1, game: sim.toSave() })), s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game);
+  assert.equal(s2.clock, Math.round(sim.clock)); assert.equal(s2.gate, sim.gate); assert.deepEqual(s2.facts, { photo: true });
+  const v2 = JSON.parse(JSON.stringify({ v: 2, at: 1, game: sim.toSave() })); delete v2.game.clock; delete v2.game.facts; delete v2.game.watered; v2.game.light = 'afternoon';
+  const m = migrate(v2); assert.equal(m.v, SAVE_VERSION); assert.equal(m.game.clock, 720); const s3 = new Sim(new Surface(null)); s3.fromSave(m.game); assert.equal(s3.clock, 720); assert.equal(s3.watered, 0);
+  const bad = JSON.parse(JSON.stringify(doc)); bad.game.clock = 'noon'; bad.game.gate = -5; const s4 = new Sim(new Surface(null)); s4.fromSave(migrate(bad).game); assert.ok(s4.clock >= DAY.START && s4.clock <= 24 * 60); assert.ok(s4.gate >= DAY.START);
+});
+
+test('skipping the game still pays exactly what watching pays when the clock opens the gates', () => {
+  const a = fresh({ clock: true }), b = fresh({ clock: true }); for (const s of [a, b]) { s.sim.assign('gus', 'mow:infield'); s.sim.assign('frankie', 'drag:skin'); until(s.sim, () => s.sim.mode !== 'day', 400); }
+  until(a.sim, () => a.sim.mode === 'summary', 200); b.sim.gameday.skip(); assert.deepEqual(a.sim.summary, b.sim.summary);
+});
+
+test('a trace day: the crew lays the ground, you trace the drawing, and it is yours (with credit to the crew)', () => {
+  const { sim, surface } = fresh(); sim.day = 2; sim.setDesign(stamp('heart'), 'Heart'); assert.ok(sim.assign('gus', 'mow:outfield', 'ground').ok); sim.trace = true;
+  const tg = until(sim, () => !sim.jobs['mow:outfield'], 400); sim.refresh(); assert.ok(sim.cond.areas.outfield >= 0.97); assert.equal(sim.mowedDesign, null, 'the ground alone is not the drawing');
+  until(sim, () => !sim.equip.rider, 60); assert.ok(sim.startDrive('design').ok); until(sim, () => sim.drive.phase === 'drive', 30); assert.equal(sim.drive.stage, 'trace', 'straight to tracing'); const t0 = sim.time;
+  // like a player: home down each column of the drawing, only as far as the drawing reaches, and back out beside it
+  const m = maskOf(sim.design), cols = new Map(); for (let x = -300; x <= 300; x += 4) for (let y = 110; y < 420; y += 4) if (m(x, y)) { const k = Math.round(x / 24) * 24, c = cols.get(k) || [y, y]; cols.set(k, [Math.min(c[0], y), Math.max(c[1], y)]); }
+  for (const [x, [y0, y1]] of [...cols].sort((a, b) => a[0] - b[0])) { follow(sim, [[x - 14, (y0 + y1) / 2], [x, y1 + 30]], 30); follow(sim, [[x, y1 + 22], [x, y0 - 14]], 30); }
+  const trace = sim.time - t0; sim.parkDrive(); assert.equal(sim.mowedDesign && sim.mowedDesign.by, 'You and Gus', 'honest credit: he laid the ground, you drew'); assert.equal(sim.patternDone.outfield, 'design');
+  assert.ok(trace > 25 && trace < 130, `tracing took ${trace.toFixed(1)} s (the crew's ground took ${tg.toFixed(1)} s)`); surface.finishAll(); sim.refresh(); assert.equal(sim.blimpStars(), 3);
 });
