@@ -4,6 +4,7 @@ import { clockText } from './season.js';
 import { AREAS, areaAt, dist } from './geometry.js';
 import { Surface, gx, gy } from './surface.js';
 import { Sim, ST, JOBS } from './sim.js';
+import { newSeed } from './rng.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
 import { UI } from './ui.js';
@@ -28,7 +29,7 @@ function boot() {
   game.sound = new Sound(game.settings);
   const saved = loadSave(); let restored = false;
   if (saved.data) { try { sim.fromSave(saved.data); restored = true; } catch (err) { saved.error = err; clearSave(); } }
-  if (!restored) { surface.initWorn(sim.seed); sim.refresh(); }
+  if (!restored) { sim.reseed(newSeed()); surface.initWorn(sim.seed); sim.refresh(); }   // a saved park keeps its own seed
   surface.flush(true);
   const r = game.renderer = new Renderer(canvas, sim, surface); r.director = game.settings.director !== false;
   const ui = game.ui = new UI(game);
@@ -127,6 +128,8 @@ function boot() {
     advanceTo: (what) => { for (let i = 0; i < 9000; i++) { const j = sim.jobs['mow:outfield'], seg = j && j.segs[j.si]; if (what === 'before-first-stripe' && seg && j.worker.state === ST.WORKING && seg.work && dist(seg.a, seg.b) >= 140 && dist(seg.a, seg.b) - j.sd < 70) break; sim.step(FEEL.SIM_DT); } r.clearFx(); r.snap(); },
     finishAll: () => { sim.workers.forEach((w) => { if (w.job) sim.cancel(w.id); }); surface.finishAll(); sim.refresh(); },
     skipGame: () => game.skipGame(), give: (n) => { sim.bucks += n; }, game,
+    /** Before the first morning: make this a park with a known seed (the screenshots use the tests' 1948). */
+    reseed: (n) => { if (sim.mode !== 'title') return false; sim.reseed(n); surface.initWorn(n); sim.refresh(); surface.flush(true); return true; },
     /** Run the day clock forward to a time (minutes after midnight), the crew and the field moving with it. */
     clockTo: (m) => { while (sim.mode === 'day' && sim.clock < m) sim.step(FEEL.SIM_DT); r.clearFx(); },
     // drive: start (with a guide), hold a finger at a ground point, lift, park; follow() drives a list of ground points by itself

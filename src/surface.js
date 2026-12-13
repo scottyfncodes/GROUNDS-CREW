@@ -3,7 +3,7 @@
 // touch; the shader repaints only the texels that changed. Nothing here knows about workers or the DOM.
 
 import { BOUNDS, RES, GW, GH, RG, region, areaIdOf, chalkPaths, CHALK_HALF, MOUND, BASE, FIELDERS, AREAS } from './geometry.js';
-import { PAL, LAY } from './config.js';
+import { PAL, LAY, WEAR, FIELD } from './config.js';
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 export function hash2(x, y, s = 0) { let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 2246822519)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -167,6 +167,8 @@ export class Surface {
     return other > same;
   }
   /** Share of an area's grass last cut by the player today. */
+  /** Share of an area still long enough to want a mower. */
+  longShare(areaId) { const { area, rough } = this; let n = 0, l = 0; for (let q = 0; q < area.length; q += 13) if (area[q] === areaId) { n++; if (rough[q] > 60) l++; } return n ? l / n : 0; }
   handShare(areaId) { const { area, stamp } = this; let n = 0, h = 0; for (let q = 0; q < area.length; q += 3) if (area[q] === areaId) { n++; if (stamp[q] >= HAND) h++; } return n ? h / n : 0; }
 
   groom(areaId, x, y, r) {
@@ -203,8 +205,8 @@ export class Surface {
       if (chalkM[q]) { sum[6] += chalk[q]; cnt[6]++; }
       if (!a) continue; cnt[a]++; sum[a] += a <= 3 ? 255 - rough[q] : 255 - scuff[q]; }
     const c = (a) => (cnt[a] ? sum[a] / cnt[a] / 255 : 1), areas = {}; for (const k in AREAS) areas[k] = c(AREAS[k].id);
-    const grass = (sum[1] + sum[2] + sum[3]) / Math.max(1, cnt[1] + cnt[2] + cnt[3]) / 255, dirt = (sum[4] + sum[5]) / Math.max(1, cnt[4] + cnt[5]) / 255, lines = c(6);
-    return { areas, grass, dirt, lines, field: 0.5 * grass + 0.3 * dirt + 0.2 * lines };
+    const grass = FIELD.outfield * areas.outfield + FIELD.infield * areas.infield + FIELD.foul * areas.foul, dirt = FIELD.skin * areas.skin + FIELD.mound * areas.mound, lines = c(6);
+    return { areas, grass, dirt, lines, field: FIELD.GRASS * grass + FIELD.DIRT * dirt + FIELD.LINES * lines };
   }
 
   // ---- wear --------------------------------------------------------------------------------------------
@@ -220,10 +222,10 @@ export class Surface {
   wear(seed, day, rain = false, growth = 1) {
     const { area, rough, scuff, chalk, chalkM, mf, lx, ly } = this, s = seed + day * 101; this.stamp.fill(0);
     for (let j = 0; j < GH; j++) { const y = wy(j); for (let i = 0; i < GW; i++) { const q = j * GW + i, a = area[q];
-      if (chalkM[q]) { const x = wx(i); chalk[q] = chalk[q] * (Math.hypot(x, y) < 22 ? 0.12 : 0.28 + 0.3 * vnoise(x / 20, y / 20, s)); }
+      if (chalkM[q]) { const x = wx(i); chalk[q] = chalk[q] * (Math.hypot(x, y) < 22 ? WEAR.CHALK_KEEP_PLATE : WEAR.CHALK_KEEP + WEAR.CHALK_KEEP_VAR * vnoise(x / 20, y / 20, s)); }
       if (!a) continue; const x = wx(i);
-      if (a <= 3) { rough[q] = Math.min(255, rough[q] + (58 + vnoise(x / 30, y / 30, s) * 46) * growth); lx[q] = Math.round(lx[q] * LAY.NIGHT_FADE); ly[q] = Math.round(ly[q] * LAY.NIGHT_FADE); }
-      else { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? 90 : 0; scuff[q] = Math.min(255, scuff[q] + 105 + mf[q] * 0.3 + vnoise(x / 9, y / 9, s) * 60 + lane + (rain ? 80 : 0)); } } }
+      if (a <= 3) { rough[q] = Math.min(255, rough[q] + (WEAR.GROW + vnoise(x / 30, y / 30, s) * WEAR.GROW_VAR) * growth); lx[q] = Math.round(lx[q] * LAY.NIGHT_FADE); ly[q] = Math.round(ly[q] * LAY.NIGHT_FADE); }
+      else { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? WEAR.SCUFF_LANE : 0; scuff[q] = Math.min(255, scuff[q] + WEAR.SCUFF + mf[q] * WEAR.SCUFF_MF + vnoise(x / 9, y / 9, s) * WEAR.SCUFF_VAR + lane + (rain ? WEAR.SCUFF_RAIN : 0)); } } }
     this._spots(s, 0.8); if (growth < 1) this._patches(s, 1); this._mark(0, 0, GW - 1, GH - 1);
   }
   /**

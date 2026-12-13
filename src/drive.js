@@ -71,6 +71,7 @@ export class Drive {
     if (ax && Math.abs(raw) < 0.14) { let best = 9, err = 0; for (const a of ax) for (const sg of [1, -1]) { const d = wrap(Math.atan2(a[1] * sg, a[0] * sg) - this.h); if (Math.abs(d) < Math.abs(best)) best = d; } if (Math.abs(best) < 0.07) { err = best; wd += clamp(err * 4, -FEEL.DRIVE_ASSIST, FEEL.DRIVE_ASSIST); } }
     this.w += clamp(wd - this.w, -FEEL.DRIVE_YAW_ACC * dt, FEEL.DRIVE_YAW_ACC * dt); this.w = clamp(this.w, -wmax, wmax);
     this.h = wrap(this.h + this.w * dt);
+    if (ax && !(this.pinned > 0) && !this.turn && ax.some((g) => axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.1)) this.laneAt = [this.x, this.y];
     const ux = Math.cos(this.h), uy = Math.sin(this.h), ds = this.v * dt; let nx = this.x + ux * ds, ny = this.y + uy * ds;
     // the wall: you can drive the warning track, not through the fence
     // nosing into it, the mower stops and scrubs round; at a glancing angle it slides along it
@@ -103,10 +104,12 @@ export class Drive {
   _uturn(want, target, ax) {
     if (this.guide === 'arcs') return want; const W = FEEL.RIDER_WIDTH;
     if (!this.turn) {
-      if (Math.abs(wrap(want - this.h)) < FEEL.DRIVE_UTURN || this.v < 5) return want;
+      // swinging back at speed, or after nosing into the wall at the end of a lane (a late thumb), both mean "turn round"
+      if (Math.abs(wrap(want - this.h)) < FEEL.DRIVE_UTURN || (this.v < 5 && !(this.pinned > 0))) return want;
       let a = null; for (const g of ax) if (axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.35) a = g; if (!a) return want;
-      const n = [-a[1], a[0]], u = this.x * n[0] + this.y * n[1], uf = target[0] * n[0] + target[1] * n[1], side = uf >= u ? 1 : -1;
-      const lanes = Math.max(1, Math.round(Math.abs(uf - u) / W)), back = Math.cos(this.h) * a[0] + Math.sin(this.h) * a[1] > 0 ? -1 : 1;
+      // which lane you are on is where you last ran true along it, not where the wall slid you to at its end
+      const n = [-a[1], a[0]], at = this.laneAt || [this.x, this.y], u = at[0] * n[0] + at[1] * n[1], uf = target[0] * n[0] + target[1] * n[1], side = uf >= u ? 1 : -1;
+      const lanes = Math.max(1, Math.floor(Math.abs(uf - u) / W + FEEL.DRIVE_UTURN_BIAS)), back = Math.cos(this.h) * a[0] + Math.sin(this.h) * a[1] > 0 ? -1 : 1;
       this.turn = { n, ut: (Math.floor(u / W) + 0.5 + side * lanes) * W, rx: a[0] * back, ry: a[1] * back };
     }
     const t = this.turn, off = t.ut - (this.x * t.n[0] + this.y * t.n[1]), g = Math.atan2(t.ry, t.rx);
