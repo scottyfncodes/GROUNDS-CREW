@@ -5,7 +5,7 @@
 
 import { FEEL, LAY } from './config.js';
 import { region, RG, NAV, AREAS, S2, GW, GH } from './geometry.js';
-import { HAND, toneOf, wx, wy } from './surface.js';
+import { HAND, toneOf, wx, wy, darkOf, lightOf } from './surface.js';
 import { PATTERN_DIRS } from './routes.js';
 import { maskOf, cellAt, PAINTABLE } from './design.js';
 
@@ -18,7 +18,7 @@ const axisDiff = (a, b) => { const d = Math.abs(axisAngle(a) - axisAngle(b)); re
 
 /** Guides the player can follow: the shop's patterns as faint lines on the grass. */
 export const GUIDE_AXES = { classic: PATTERN_DIRS.classic, diagonal: PATTERN_DIRS.diagonal, checker: PATTERN_DIRS.checker, diamonds: PATTERN_DIRS.diamonds, design: [[0, 1]] };
-const OUTFIELD = AREAS.outfield.id, FOUL = AREAS.foul.id;
+const OUTFIELD = AREAS.outfield.id, FOUL = AREAS.foul.id, DARK = darkOf([0, 1]), LIGHT = lightOf([0, 1]);
 const CROSSING = { checker: true, diamonds: true };
 
 /** Square feet of outfield grass, for turning stripe lengths into coverage. */
@@ -65,13 +65,15 @@ export class Drive {
     // pinned at the wall, the driver backs off a touch and cranks it round, so the turn rate has a floor there
     const raw = e; if (Math.abs(e) < FEEL.DRIVE_STEADY) e = 0;                                        // steady hands
     // into a turn it eases off only to the speed the tightest turn allows, so a U-turn at the wall is one smooth swing, not a stop
-    const floor = (FEEL.DRIVE_YAW_MAX * FEEL.DRIVE_TURN_R) / FEEL.DRIVE_MAX, ae = Math.abs(raw), corner = ae <= FEEL.DRIVE_EASE ? 1 : Math.max(floor, 1 - (1 - floor) * (ae - FEEL.DRIVE_EASE) / (Math.PI / 2 - FEEL.DRIVE_EASE)), vt = FEEL.DRIVE_MAX * thr * corner;
-    const acc = vt > this.v ? FEEL.DRIVE_ACCEL : thr > 0 ? FEEL.DRIVE_BRAKE : FEEL.DRIVE_COAST; this.v += clamp(vt - this.v, -acc * dt, acc * dt);
+    // the Better Mower is quicker in a straight line
+    const pro = sim.upgrades.mower ? FEEL.DRIVE_PRO : 1, vmax = FEEL.DRIVE_MAX * pro;
+    const floor = (FEEL.DRIVE_YAW_MAX * FEEL.DRIVE_TURN_R) / vmax, ae = Math.abs(raw), corner = ae <= FEEL.DRIVE_EASE ? 1 : Math.max(floor, 1 - (1 - floor) * (ae - FEEL.DRIVE_EASE) / (Math.PI / 2 - FEEL.DRIVE_EASE)), vt = vmax * thr * corner;
+    const acc = vt > this.v ? FEEL.DRIVE_ACCEL * pro : (thr > 0 ? FEEL.DRIVE_BRAKE : FEEL.DRIVE_COAST) * pro; this.v += clamp(vt - this.v, -acc * dt, acc * dt);
     const wmax = Math.min(FEEL.DRIVE_YAW_MAX, Math.max(Math.abs(this.v) / FEEL.DRIVE_TURN_R, this.pinned > 0 ? 1.3 : 0)); let wd = clamp(e * FEEL.DRIVE_STEER, -wmax, wmax);
     if (ax && Math.abs(raw) < 0.14) { let best = 9, err = 0; for (const a of ax) for (const sg of [1, -1]) { const d = wrap(Math.atan2(a[1] * sg, a[0] * sg) - this.h); if (Math.abs(d) < Math.abs(best)) best = d; } if (Math.abs(best) < 0.07) { err = best; wd += clamp(err * 4, -FEEL.DRIVE_ASSIST, FEEL.DRIVE_ASSIST); } }
     this.w += clamp(wd - this.w, -FEEL.DRIVE_YAW_ACC * dt, FEEL.DRIVE_YAW_ACC * dt); this.w = clamp(this.w, -wmax, wmax);
     this.h = wrap(this.h + this.w * dt);
-    if (ax && !(this.pinned > 0) && !this.turn && ax.some((g) => axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.1)) this.laneAt = [this.x, this.y];
+    if (ax && !(this.pinned > 0) && !this.turn && ax.some((g) => axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.2)) { this.laneAt = [this.x, this.y]; this.laneT = 0; } else this.laneT = (this.laneT || 0) + dt;
     const ux = Math.cos(this.h), uy = Math.sin(this.h), ds = this.v * dt; let nx = this.x + ux * ds, ny = this.y + uy * ds;
     // the wall: you can drive the warning track, not through the fence
     // nosing into it, the mower stops and scrubs round; at a glancing angle it slides along it
@@ -88,7 +90,8 @@ export class Drive {
     // the deck
     let cut = 0, fresh = 0;
     this.hx = ux; this.hy = uy;
-    if (this.phase === 'drive' && moved > 0) { const r = sim.surface.cutStrip(nx, ny, ux, uy, -moved - 0.6, 0.6, FEEL.RIDER_WIDTH / 2 + 1, LAY.CREW, this._serial(), (q, x, y) => this._down(q, x, y, uy)); cut = r.cut; fresh = r.fresh; }
+    // on a drawing's guide the deck lays by where it is, not which way it runs: the painted squares dark, the ground light
+    if (this.phase === 'drive' && moved > 0) { const r = sim.surface.cutStrip(nx, ny, ux, uy, -moved - 0.6, 0.6, FEEL.RIDER_WIDTH / 2 + 1, LAY.CREW, this._serial(), (q, x, y) => this._down(q, x, y, uy), this.guide === 'design' ? this._designLay() : null); cut = r.cut; fresh = r.fresh; }
     const here = region(this.x, this.y), onGrass = here === RG.OUTFIELD || here === RG.FOUL;
     this.blades = this.phase === 'drive' && onGrass && (cut > 0 || this.v < 1);
     b.working = this.blades && this.v > 1;
@@ -108,17 +111,29 @@ export class Drive {
       if (Math.abs(wrap(want - this.h)) < FEEL.DRIVE_UTURN || (this.v < 5 && !(this.pinned > 0))) return want;
       let a = null; for (const g of ax) if (axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.35) a = g; if (!a) return want;
       // which lane you are on is where you last ran true along it, not where the wall slid you to at its end
-      const n = [-a[1], a[0]], at = this.laneAt || [this.x, this.y], u = at[0] * n[0] + at[1] * n[1], uf = target[0] * n[0] + target[1] * n[1], side = uf >= u ? 1 : -1;
-      const lanes = Math.max(1, Math.floor(Math.abs(uf - u) / W + FEEL.DRIVE_UTURN_BIAS)), back = Math.cos(this.h) * a[0] + Math.sin(this.h) * a[1] > 0 ? -1 : 1;
+      const n = [-a[1], a[0]], at = this.laneAt && this.laneT < 4 ? this.laneAt : [this.x, this.y], u = at[0] * n[0] + at[1] * n[1], uf = target[0] * n[0] + target[1] * n[1], side = uf >= u ? 1 : -1;
+      let lanes = Math.max(1, Math.floor(Math.abs(uf - u) / W + FEEL.DRIVE_UTURN_BIAS)); const back = Math.cos(this.h) * a[0] + Math.sin(this.h) * a[1] > 0 ? -1 : 1;
+      // a swing that overshoots by up to a lane still means the next lane, while that lane is still long: a thumb reaching two
+      // lanes over past grass that wants cutting is a thumb that went too far, not one skipping a lane on purpose
+      if (lanes === 2 && this._long((Math.floor(u / W) + 0.5 + side) * W, n, [a[0] * back, a[1] * back])) lanes = 1;
       this.turn = { n, ut: (Math.floor(u / W) + 0.5 + side * lanes) * W, rx: a[0] * back, ry: a[1] * back };
     }
     const t = this.turn, off = t.ut - (this.x * t.n[0] + this.y * t.n[1]), g = Math.atan2(t.ry, t.rx);
     if (Math.abs(wrap(g - this.h)) < 0.2 && Math.abs(off) < 3) { this.turn = null; return want; }
     // the new lane, run back the other way, pursued 30 ft ahead: full lock until the heading comes round, then onto its middle
-    return Math.atan2(t.ry * 30 + t.n[1] * off, t.rx * 30 + t.n[0] * off);
+    const aim = Math.atan2(t.ry * 30 + t.n[1] * off, t.rx * 30 + t.n[0] * off);
+    // a turn that has come round only to aim the mower into the wall (a lane that ends in the corner) lets go, and the finger has it again
+    if (this.pinned > 0 && Math.abs(wrap(aim - this.h)) < 0.35 ? (t.stuck = (t.stuck || 0) + FEEL.SIM_DT) > FEEL.DRIVE_UNSTICK : (t.stuck = 0)) { this.turn = null; return want; }
+    return aim;
   }
 
-  /** Whether the blades are down over this texel. Designs: out to centre field lays the ground, home again only over the drawing. */
+  /** Whether the lane whose middle is at `u` (across `n`) has long grass in the stretch ahead, run the way `r` points. */
+  _long(u, n, r) {
+    const S = this.sim.surface, v0 = this.x * r[0] + this.y * r[1], x0 = n[0] * u, y0 = n[1] * u;
+    for (let s = 12; s <= 132; s += 8) { const v = v0 + s, x = x0 + r[0] * v, y = y0 + r[1] * v; if (S.roughAt(x, y) > 60) return true; }
+    return false;
+  }
+  /** Whether the blades are down over this texel. Designs: up and down every lane lays the ground, then up and down a lane only over the drawing. */
   _down(q, x, y, uy) {
     const S = this.sim.surface, a = S.area[q]; if (a !== OUTFIELD && a !== FOUL) return false;
     // like a real deck, it lifts through a hard turn over grass already cut today, so turning at the end of a lane never smears the stripes
@@ -127,8 +142,10 @@ export class Drive {
     if (S.rough[q] < 40 && S.stamp[q] !== 0 && S.stamp[q] !== this.run.serial) { if (Math.abs(this.w) > FEEL.DRIVE_LIFT) return false;
       const m = Math.hypot(S.lx[q], S.ly[q]); if (m > 20 && !CROSSING[this.guide] && Math.abs(S.lx[q] * this.hx + S.ly[q] * this.hy) / m < 0.64) return false; }
     if (this.guide !== 'design' || a !== OUTFIELD) return true;
-    return this.stage === 'base' ? uy > 0.42 : uy < -0.42 && this.mask(x, y);
+    return Math.abs(uy) > 0.42 && (this.stage === 'base' || this.mask(x, y));
   }
+  /** A drawing's lay: one pass up and down the lanes lays the painted squares dark and the rest light; tracing, just the squares. */
+  _designLay() { if (this.stage === 'trace') return DARK; const m = this.mask; return (x, y) => (m(x, y) ? DARK : LIGHT); }
   _serial() { if (!this.run) this.run = this._newRun(); return this.run.serial; }
   _newRun() { this.serialN = (this.serialN + 1) % 32000; const sim = this.sim; sim.handSerial = ((sim.handSerial || 0) + 1) % 32000; return { serial: HAND + sim.handSerial, pts: [], len: 0, lastPt: null, x0: this.x, y0: this.y }; }
 

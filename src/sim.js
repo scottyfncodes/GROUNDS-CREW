@@ -1,8 +1,8 @@
 // The simulation: crew state machines, job scheduling, the day loop, the economy. Fixed timestep, no DOM.
 // Everything visible is derived from this state; the renderer and UI only read it.
 
-import { FEEL, PAY, UPGRADES, PATTERNS, SEASON_GAMES, CHARM, HAND_BONUS, DAY, LIGHT_WORK, LAY, PLAN } from './config.js';
-import { tonight, cardMet, seasonOf, league } from './season.js';
+import { FEEL, PAY, UPGRADES, PATTERNS, SEASON_GAMES, CHARM, HAND_BONUS, DAY, LIGHT_WORK, LAY, PLAN, REQUESTABLE } from './config.js';
+import { tonight, cardMet, seasonOf, league, nightWear, cardText } from './season.js';
 import { mulberry } from './rng.js';
 import { emptyDesign, maskOf, countCells, packDesign, unpackDesign } from './design.js';
 import { AREAS, NAV, region, RG, dist, areaAt, FIELDERS } from './geometry.js';
@@ -55,7 +55,8 @@ export class Sim {
     this.rng = mulberry(this.seed); this._statT = 0; this.cond = null;
     this.drive = null; this.hand = { list: [], last: null }; this.handSerial = 0; this.jobSerial = 0;
     // the clock: from the first coffee to the gates, which open by themselves at the card's time
-    this.clock = DAY.START; this.gate = this.card.gate; this.watered = 0; this.sprinklers = []; this.facts = {}; this.morning = null; this.earlyMin = 0; this.dh = null; this.handoff = null; this.trace = false;
+    this.clock = DAY.START; this.gate = this.card.gate; this.watered = 0; this.sprinklers = []; this.facts = {}; this.morning = null; this.earlyMin = 0; this.dh = null; this.handoff = null;
+    this.lastNight = null; this.night = nightWear(null, this.seed, this.day);
     this._crew();
   }
 
@@ -70,12 +71,16 @@ export class Sim {
 
   // ---- reading -----------------------------------------------------------------------------------------
 
-  refresh() { this.cond = this.surface.stats(); return this.cond; }
+  refresh() { this.cond = this.surface.stats(this.card.weights); return this.cond; }
   worker(id) { return id === 'boss' ? (this.drive ? this.drive.boss : null) : this.workers.find((w) => w.id === id); }
   freeWorker(near) { const free = this.workers.filter((w) => w.state === ST.IDLE); if (!free.length) return null; return near ? free.sort((a, b) => dist([a.x, a.y], near) - dist([b.x, b.y], near))[0] : free[0]; }
   /** Drawing your own design opens after the first game. */
   designsOpen() { return this.day > 1 || this.record.w + this.record.l > 0; }
-  patternsOwned(area) { return PATTERNS.filter((p) => !p.hidden && (p.needs === 'designs' ? this.designsOpen() : !p.needs || this.upgrades[p.needs]) && (!p.only || !area || p.only === area)); }
+  patternsOwned(area) { return this._patternsFor(area).filter((p) => !this._tooBig(p, area)); }
+  /** Patterns you have that this area can't take in a day yet: a crossing cut of the outfield before the Better Mower. */
+  patternsLocked(area) { return this._patternsFor(area).filter((p) => this._tooBig(p, area)); }
+  _patternsFor(area) { return PATTERNS.filter((p) => !p.hidden && (p.needs === 'designs' ? this.designsOpen() : !p.needs || this.upgrades[p.needs]) && (!p.only || !area || p.only === area)); }
+  _tooBig(p, area) { return !!p.big && area === 'outfield' && !this.upgrades.mower; }
   setDesign(cells, name) { this.design = cells; this.designName = name || 'Your design'; this.designV = (this.designV || 0) + 1; }
   cardMet() { return this.card.event ? cardMet(this.card, this.cond || this.refresh(), this.patternDone, this.cardFacts()) : false; }
   cardFacts() { return { ...this.facts, watered: this.watered, hand: this.handReport(), infieldCut: !!this.paid['mow:infield'] }; }
@@ -88,9 +93,11 @@ export class Sim {
   opponent() { return this.gameday && this.gameday.part === 1 ? this.card.guest : this.card.opp; }
   standings() { return league(this.seed, this.card.season, this.card.game - (this.mode === 'summary' ? 0 : 1), this.season); }
   standingsAfter() { return league(this.seed, this.card.season, this.card.game, this.season); }
-  nextCard() { return tonight(this.seed, this.day + 1); }
-  /** How the field looks from the blimp: one to three stars. Three needs a design, or true lines cut by hand, on a near-perfect field. */
-  blimpStars() { const c = this.cond || this.refresh(), d = this.mowedDesign, h = this.handReport(); if (c.field >= 0.95 && ((d && d.cells >= 20) || h.share * h.trueness >= 0.6)) return 3; if (c.field >= 0.85 || (d && c.field >= 0.7)) return 2; return 1; }
+  nextCard() { return tonight(this.seed, this.day + 1, this.requests()); }
+  /** The cuts a special request may ask for: a checkerboard too, once the Better Mower can cut one in a day. */
+  requests() { return this.upgrades.mower ? [...REQUESTABLE, 'checker'] : REQUESTABLE; }
+  /** How the field looks from the blimp: one to three stars. Three needs a showpiece on a good field (a drawing, a checkerboard or diamonds), or true lines cut by hand on a near-perfect one. */
+  blimpStars() { const c = this.cond || this.refresh(), p = PATTERNS.find((x) => x.id === this.patternDone.outfield), d = (this.mowedDesign && this.mowedDesign.cells >= 20) || !!(p && p.big), h = this.handReport(); if ((d && c.field >= 0.85) || (c.field >= 0.95 && h.share * h.trueness >= 0.6)) return 3; if (c.field >= 0.85 || (d && c.field >= 0.7)) return 2; return 1; }
   /** The name of what is in the outfield tonight. */
   outfieldLook() { if (this.mowedDesign) return this.mowedDesign.name; const p = this.patternDone.outfield, hand = this.outfieldBy && this.outfieldBy.startsWith('You'); if (p === 'freehand') return 'Hand-cut stripes'; return p ? PATTERNS.find((x) => x.id === p).name + (hand ? ', cut by hand' : '') : (this.cond && this.cond.areas.outfield > 0.9 ? 'Fresh stripes' : 'A shaggy outfield'); }
   /** Today's hand-cut outfield: how much of it is yours, and how true your stripes run (length-weighted). */
@@ -118,10 +125,10 @@ export class Sim {
   }
   jobProgress(job) { return job.total ? Math.min(1, job.done / job.total) : 0; }
   /** The route a job would take now (mowing in `pick`, or the area's current pattern). Geometry never changes, so routes are kept. */
-  _route(key, pick = null) {
+  _route(key, pick = null, drawing = this.design) {
     const def = JOBS[key], pattern = def.patterned ? pick || this.patterns[def.area] || 'classic' : '', design = pattern === 'design';
-    const id = key + pattern + (design ? packDesign(this.design) : ''), cache = (this._routes ||= new Map()); if (cache.has(id)) return cache.get(id);
-    const segs = def.type === 'mow' ? mowRoute(def.area, pattern, def.equip === 'rider' ? FEEL.RIDER_WIDTH : FEEL.PUSH_WIDTH, NAV.gateIn, design ? maskOf(this.design.slice()) : null).segs : def.type === 'drag' ? dragRoute().segs : def.type === 'rake' ? rakeRoute().segs : def.type === 'water' ? waterRoute().segs : chalkRoute().segs;
+    const id = key + pattern + (design ? packDesign(drawing) : ''), cache = (this._routes ||= new Map()); if (cache.has(id)) return cache.get(id);
+    const segs = def.type === 'mow' ? mowRoute(def.area, pattern, def.equip === 'rider' ? FEEL.RIDER_WIDTH : FEEL.PUSH_WIDTH, NAV.gateIn, design ? maskOf(drawing.slice()) : null).segs : def.type === 'drag' ? dragRoute().segs : def.type === 'rake' ? rakeRoute().segs : def.type === 'water' ? waterRoute().segs : chalkRoute().segs;
     if (cache.size > 24) cache.clear(); cache.set(id, segs); return segs;
   }
   /**
@@ -129,9 +136,12 @@ export class Sim {
    * gear is back in the shed. A groundskeeper walks to the gear, out to the work, does it, and brings it back; you on the
    * riding mower just drive (about the crew's pace: a clean hand cut runs level with them).
    */
-  jobSecs(key, w = this.workers[0], pattern = null) {
-    const def = JOBS[key], segs = this._route(key, pattern), you = w === 'you', sp = this._speeds({ equip: def.equip, pace: you ? 1 : w.pace }), park = NAV.park[def.equip];
-    let t = 0; for (const sg of segs) t += dist(sg.a, sg.b) / (sg.work ? sp.work : sg.fast ? sp.work * 1.6 : sp.link);
+  jobSecs(key, w = this.workers[0], pattern = null, drawing = this.design) {
+    // you drive a drawing in one pass, the deck laying it as you go: the lanes of a plain cut
+    const def = JOBS[key], you = w === 'you', mine = def.patterned && (pattern || this.patterns[def.area]) === 'design' && you ? 'classic' : pattern, segs = this._route(key, mine, drawing), sp = this._speeds({ equip: def.equip, pace: you ? 1 : w.pace }), park = NAV.park[def.equip];
+    // you on the Better Mower: quicker down the lanes (DRIVE_PRO), no quicker round the turns, which the turning circle sets
+    if (you && this.upgrades.mower) { sp.work = FEEL.RIDER_SPEED * FEEL.DRIVE_PRO; sp.link = FEEL.RIDER_SPEED * FEEL.TURN_SLOW; }
+    let t = 0; for (const sg of segs) t += dist(sg.a, sg.b) / (sg.work ? sp.work : sp.link);
     if (you) return { done: t, free: t };
     const from = w.job ? NAV.door : [w.x, w.y], walk = (dist(from, park) / (FEEL.WALK_SPEED * w.pace) + dist(park, segs[0].a) / sp.travel) * PLAN.DETOUR;
     const done = FEEL.ASSIGN_HOP + FEEL.COLLECT_TIME + walk + t + FEEL.FINISH_TIME; return { done, free: done + (dist(segs[segs.length - 1].b, park) / sp.travel) * PLAN.DETOUR + FEEL.RETURN_TIME };
@@ -154,8 +164,14 @@ export class Sim {
    * the hand jobs, longest first, each to whoever is free soonest. `end` is the clock when the last job would be done.
    */
   dayPlan() {
+    const todo = this.todo(), all = this._plan(todo), low = this.card.low, lowJob = low && todo.find((j) => j.area === low);
+    // over, but it all fits leaving the part that barely counts tonight: the plan says so, and when the rest would be done
+    if (all.fit === 'over' && lowJob) { const rest = this._plan(todo.filter((j) => j !== lowJob)); if (rest.spare >= 0) return { ...all, leave: lowJob.key, restEnd: rest.end }; }
+    return all;
+  }
+  _plan(todo) {
     // each groundskeeper: `t` when they are free again, `d` when their last job's work is done
-    const todo = this.todo(), crew = this.workers.map((w) => ({ w, t: 0, d: 0 })), give = (k, e, f = 1) => { k.d = k.t + e.done * f; k.t += e.free * f; }, hand = [];
+    const crew = this.workers.map((w) => ({ w, t: 0, d: 0 })), give = (k, e, f = 1) => { k.d = k.t + e.done * f; k.t += e.free * f; }, hand = [];
     // you: the riding mower's jobs one after another, starting once a groundskeeper out on it has brought it back
     let you = 0, wait = 0; const drive = (j) => { you += this.jobSecs(j.key, 'you').done * j.left * j.patchy; };
     for (const j of todo) {
@@ -195,10 +211,10 @@ export class Sim {
     const why = hold ? (this.jobs[key] ? 'Already on it' : null) : this.blocked(key, workerId); if (why) return { ok: false, reason: why };
     const def = JOBS[key], w = workerId ? this.worker(workerId) : this.freeWorker(NAV.door);
     if (!w || w.state !== ST.IDLE) return { ok: false, reason: 'Crew is busy' };
-    if (def.patterned && !handoff) { const owned = this.patternsOwned(def.area).map((p) => p.id).concat(def.area === 'outfield' ? ['ground'] : []); pattern = owned.includes(pattern) ? pattern : this.patterns[def.area] || 'classic'; if (pattern !== 'ground') this.patterns[def.area] = pattern; }
+    if (def.patterned && !handoff) { const owned = this.patternsOwned(def.area).map((p) => p.id); pattern = owned.includes(pattern) ? pattern : owned.includes(this.patterns[def.area]) ? this.patterns[def.area] : 'classic'; this.patterns[def.area] = pattern; }
     const W = def.equip === 'rider' ? FEEL.RIDER_WIDTH : FEEL.PUSH_WIDTH;
     if (pattern === 'design' && !countCells(this.design)) return { ok: false, reason: 'Draw something first' };
-    const designMask = pattern === 'design' || pattern === 'ground' ? maskOf(this.design.slice()) : null, S = this.surface;
+    const designMask = pattern === 'design' ? maskOf(this.design.slice()) : null, S = this.surface;
     // a hand-off skips grass you cut today, and the drawing's squares already traced dark
     const need = handoff ? { long: (x, y) => S.roughAt(x, y) > 60, untraced: (x, y) => S.roughAt(x, y) > 60 || S.toneAt(x, y) > 0.42, flip: handoff.flip } : null;
     const plan = def.type === 'mow' ? mowRoute(def.area, pattern, W, NAV.gateIn, designMask, need) : def.type === 'drag' ? dragRoute() : def.type === 'rake' ? rakeRoute() : def.type === 'water' ? waterRoute() : chalkRoute();
@@ -284,7 +300,7 @@ export class Sim {
   _handSettle() {
     if (!this.drive || (this.cond || this.refresh()).areas.outfield < 0.97) return;
     const d = this.drive, share = this.surface.handShare(AREAS.outfield.id);
-    // a drawing you traced is yours however the ground was laid (on a trace day the crew lays it for you)
+    // a drawing you drove in is yours, and still yours (with credit) when you traced it over grass a groundskeeper cut
     if (d.guide === 'design' && designFidelity(this.surface, this.design) >= 0.8) {
       const prior = this.outfieldBy && !this.outfieldBy.startsWith('You') ? this.outfieldBy : null, by = share >= 0.5 || !prior ? 'You' : `You and ${prior}`;
       if (!(this.mowedDesign && this.mowedDesign.by.startsWith('You'))) this.designsMowed = (this.designsMowed || 0) + 1;
@@ -307,7 +323,7 @@ export class Sim {
   }
   /** The bonus for opening early on a ready field: a little for each half hour. */
   earlyPay() { return Math.min(DAY.EARLY_MAX, Math.floor(this.earlyMin / DAY.EARLY_STEP) * DAY.EARLY_PAY); }
-  /** A doubleheader: the first game is over, the field takes its knocks, and there is an hour and a half before the second. */
+  /** A doubleheader: the first game is over, the field takes its knocks, and there are two hours before the second: time for one touch-up. */
   betweenGames(first) {
     this.dh = first; this.mode = 'day'; this.gameday = null; this.clock = first.end; this.gate = first.end + DAY.BETWEEN; this.light = 'afternoon';
     this.surface.gameWear(this.seed, this.day); this.refresh(); this.workers.forEach((w) => { if (!w.path) { w.state = ST.IDLE; w.pose = 'stand'; } });
@@ -316,10 +332,11 @@ export class Sim {
   nextDay() {
     if (this.mode !== 'summary') return false;
     if (this.summary && this.summary.seasonOver) this.season = { w: 0, l: 0 };
-    this.day++; this.card = tonight(this.seed, this.day); this.hand = { list: [], last: null }; this.drive = null;
+    this.day++; this.card = tonight(this.seed, this.day, this.requests()); this.hand = { list: [], last: null }; this.drive = null;
     // a touch-up morning follows a cool night: the grass barely grew, only the worn patches stand out
-    this.surface.parch = 0; this.surface.wear(this.seed, this.day, this.card.event === 'rain', this.card.hero === 'touchup' ? DAY.TOUCHUP : 1); this.wet = this.card.event === 'rain' ? 1 : 0; this.patternDone = {}; this.mowedDesign = null; this.paid = {}; this.earned = 0; this.doneToday = 0; this.stripes = 0; this.firstStripe = false; this.gameday = null; this.summary = null; this.light = 'morning'; this.mode = 'day';
-    this.clock = DAY.START; this.gate = this.card.gate; this.watered = 0; this.sprinklers = []; this.facts = {}; this.earlyMin = 0; this.dh = null; this.handoff = null; this.trace = false; this.outfieldBy = null;
+    this.night = nightWear(this.lastNight, this.seed, this.day);
+    this.surface.parch = 0; this.surface.wear(this.seed, this.day, this.card.event === 'rain', this.card.hero === 'touchup' ? DAY.TOUCHUP : 1, this.night); this.wet = this.card.event === 'rain' ? 1 : 0; this.patternDone = {}; this.mowedDesign = null; this.paid = {}; this.earned = 0; this.doneToday = 0; this.stripes = 0; this.firstStripe = false; this.gameday = null; this.summary = null; this.light = 'morning'; this.mode = 'day';
+    this.clock = DAY.START; this.gate = this.card.gate; this.watered = 0; this.sprinklers = []; this.facts = {}; this.earlyMin = 0; this.dh = null; this.handoff = null; this.outfieldBy = null;
     this.workers.forEach((w) => { w.x = w.px = w.home[0]; w.y = w.py = w.home[1]; w.path = null; w.state = ST.IDLE; w.pose = 'stand'; w.moving = false; w.idleT = 1 + this.rng() * 4; });
     this.morning = { ...this.refresh().areas }; this.emit('newday'); this.sayT = 0;
     const talker = this.workers[this.day % this.workers.length], ev = this.card.event;
@@ -403,7 +420,7 @@ export class Sim {
   _work(w, job, dt) {
     const sp = this._speeds(w), S = this.surface; let budget = dt; w.workT += dt; job.age += dt;
     while (budget > 1e-6 && job.si < job.segs.length) {
-      const seg = job.segs[job.si], len = dist(seg.a, seg.b), speed = seg.work ? sp.work : seg.fast ? sp.work * 1.6 : sp.link, room = len - job.sd, go = Math.min(room, speed * budget);
+      const seg = job.segs[job.si], len = dist(seg.a, seg.b), speed = seg.work ? sp.work : sp.link, room = len - job.sd, go = Math.min(room, speed * budget);
       const ux = len ? (seg.b[0] - seg.a[0]) / len : 0, uy = len ? (seg.b[1] - seg.a[1]) / len : 0, d0 = job.sd, d1 = job.sd + go;
       if (seg.work && seg.pass === 2 && job.pass === 1) job.pass = 2;
       const serial = job.serial + (seg.pass === 2 || seg.pass === 3 ? 1 : 0);
@@ -454,19 +471,22 @@ export class Sim {
   // ---- persistence -------------------------------------------------------------------------------------
 
   toSave() { return { day: this.day, bucks: this.bucks, seed: this.seed, upgrades: this.upgrades, patterns: this.patterns, tutorial: this.tutorial, paid: this.paid, earned: this.earned, doneToday: this.doneToday, light: ['afternoon', 'golden'].includes(this.light) ? this.light : 'morning', record: this.record, season: this.season, banners: this.banners, patternDone: this.patternDone, wet: this.wet, design: packDesign(this.design), designName: this.designName, mowedDesign: this.mowedDesign, designsMowed: this.designsMowed, outfieldBy: this.outfieldBy, hand: this.hand.list.map((h) => [h.ax, h.len, h.q, h.arc ? 1 : 0, h.of ? 1 : 0]),
-    clock: Math.round(this.clock), gate: this.gate, watered: this.watered, sprinklers: this.sprinklers, facts: this.facts, morning: this.morning, earlyMin: this.earlyMin, dh: this.dh, field: this.surface.serialize() }; }
+    clock: Math.round(this.clock), gate: this.gate, watered: this.watered, sprinklers: this.sprinklers, facts: this.facts, morning: this.morning, earlyMin: this.earlyMin, dh: this.dh,
+    asked: this.card.pattern, lastNight: this.lastNight, field: this.surface.serialize() }; }
   fromSave(s) {
     const num = (v, lo, hi, d) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
     this.day = Math.floor(num(s.day, 1, 1e6, 1)); this.bucks = Math.floor(num(s.bucks, 0, 1e9, 0)); this.seed = Math.floor(num(s.seed, 0, 2 ** 31, 1948));
     this.upgrades = {}; for (const u of UPGRADES) if (s.upgrades && s.upgrades[u.id] === true) this.upgrades[u.id] = true;
-    const ok = this.patternsOwned().map((p) => p.id); for (const a of ['outfield', 'infield']) this.patterns[a] = s.patterns && ok.includes(s.patterns[a]) ? s.patterns[a] : 'classic';
+    for (const a of ['outfield', 'infield']) { const ok = this.patternsOwned(a).map((p) => p.id); this.patterns[a] = s.patterns && ok.includes(s.patterns[a]) ? s.patterns[a] : 'classic'; }
     this.tutorial = Math.floor(num(s.tutorial, 0, 5, 0)); this.paid = {}; for (const k in JOBS) if (s.paid && s.paid[k]) this.paid[k] = true;
     this.earned = Math.floor(num(s.earned, 0, 1e9, 0)); this.doneToday = Math.floor(num(s.doneToday, 0, 99, 0)); this.light = ['afternoon', 'golden'].includes(s.light) ? s.light : 'morning';
     this.record = { w: Math.floor(num(s.record && s.record.w, 0, 1e6, 0)), l: Math.floor(num(s.record && s.record.l, 0, 1e6, 0)) };
     this.season = { w: Math.floor(num(s.season && s.season.w, 0, SEASON_GAMES, 0)), l: Math.floor(num(s.season && s.season.l, 0, SEASON_GAMES, 0)) };
     this.banners = Array.isArray(s.banners) ? s.banners.filter((b) => Number.isInteger(b) && b > 0 && b < 1000).slice(0, 12) : [];
     this.patternDone = {}; if (s.patternDone && PATTERNS.some((p) => p.id === s.patternDone.outfield)) this.patternDone.outfield = s.patternDone.outfield;
-    this.wet = num(s.wet, 0, 1, 0); this.card = tonight(this.seed, this.day);
+    // today's card, with the cut a special request asked for this morning (buying the Better Mower since does not change it)
+    this.wet = num(s.wet, 0, 1, 0); this.card = tonight(this.seed, this.day, this.requests());
+    if (this.card.event === 'pattern' && [...REQUESTABLE, 'checker'].includes(s.asked) && s.asked !== this.card.pattern) this.card = { ...this.card, pattern: s.asked, text: cardText(this.card.opp, 'pattern', s.asked, null) };
     this.designsMowed = Math.floor(num(s.designsMowed, 0, 1e6, 0));
     this.design = unpackDesign(s.design); this.designName = typeof s.designName === 'string' ? s.designName.slice(0, 24) : 'Your design';
     this.mowedDesign = s.mowedDesign && typeof s.mowedDesign.name === 'string' && Number.isFinite(s.mowedDesign.cells) ? { name: s.mowedDesign.name.slice(0, 24), cells: Math.max(0, Math.min(999, Math.floor(s.mowedDesign.cells))), by: typeof s.mowedDesign.by === 'string' ? s.mowedDesign.by.slice(0, 24) : null } : null;
@@ -480,7 +500,10 @@ export class Sim {
     this.morning = null; if (s.morning && typeof s.morning === 'object') { this.morning = {}; for (const k in AREAS) if (Number.isFinite(s.morning[k])) this.morning[k] = num(s.morning[k], 0, 1, 0.6); }
     this.earlyMin = Math.floor(num(s.earlyMin, 0, 24 * 60, 0));
     this.dh = s.dh && Number.isFinite(s.dh.home) && Number.isFinite(s.dh.away) && Number.isFinite(s.dh.end) ? { home: Math.floor(num(s.dh.home, 0, 99, 0)), away: Math.floor(num(s.dh.away, 0, 99, 0)), win: s.dh.home > s.dh.away, end: num(s.dh.end, DAY.START, 24 * 60, 15 * 60), field: num(s.dh.field, 0, 1, 0) } : null;
-    this.handoff = null; this.trace = false;
+    this.handoff = null;
+    // the last game played (version 4): what it did to the field this morning. Older saves had none: an ordinary night
+    const ln = s.lastNight, int = (v, hi) => Math.floor(num(v, 0, hi, 0)); this.lastNight = ln && typeof ln === 'object' && ['runs', 'hits', 'xbh', 'ks', 'margin'].every((k) => Number.isFinite(ln[k])) ? { runs: int(ln.runs, 99), hits: int(ln.hits, 99), xbh: int(ln.xbh, 99), ks: int(ln.ks, 99), margin: int(ln.margin, 99) } : null;
+    this.night = nightWear(this.lastNight, this.seed, this.day);
     this.surface.deserialize(s.field); this.rng = mulberry(this.seed + this.day * 7919); this._crew(); this.refresh();
   }
 }

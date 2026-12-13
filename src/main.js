@@ -24,8 +24,7 @@ function boot() {
     if (type === 'gates' && data && data.auto) { r.reset(); game.ui.toast(`${clockText(sim.gate, true)}. The gates are open.`); }
     else if (type === 'gates' && data && data.early >= 30 && sim.earlyPay()) game.ui.toast(`Opened early on a ready field: +${sim.earlyPay()}`);
     else if (type === 'between') { r.reset(); game.ui.toast(`${data.win ? 'Won' : 'Lost'} the exhibition. ${clockText(sim.gate, true)} for game two.`); }
-    else if (type === 'photo') game.ui.toast(data.ok ? 'Team photo: the outfield looks a picture.' : 'Team photo at 2. The outfield was not ready.');
-    else if (type === 'jobdone' && data.job && data.job.pattern === 'ground' && sim.trace) game.ui.toast('Ground laid. Your turn: trace the drawing.'); });
+    else if (type === 'photo') game.ui.toast(data.ok ? 'Team photo: the outfield looks a picture.' : 'Team photo at 2. The outfield was not ready.'); });
   game.sound = new Sound(game.settings);
   const saved = loadSave(); let restored = false;
   if (saved.data) { try { sim.fromSave(saved.data); restored = true; } catch (err) { saved.error = err; clearSave(); } }
@@ -72,8 +71,6 @@ function boot() {
     if (!found.length) { ui.close(); return; }
     // the very first morning: tapping the outfield puts you straight on the mower
     if (sim.tutorial === 0 && (found[0] === 'outfield' || found[0] === 'foul') && !sim.driveBlocked('classic')) { game.drive('classic'); return; }
-    // the ground is laid for your drawing: the outfield puts you straight on the mower to trace it
-    if (sim.trace && found[0] === 'outfield' && !sim.driveBlocked('design') && (sim.cond || sim.refresh()).areas.outfield >= 0.97) { sim.trace = false; game.drive('design'); return; }
     game.sound.click(); const sel = ui.kind === 'worker' && sim.worker(ui.ctx.id).state === ST.IDLE ? ui.ctx.id : null; ui.openArea(found, sel);
   };
   const driving = () => !!sim.drive && sim.drive.phase !== 'home' && sim.mode === 'day';
