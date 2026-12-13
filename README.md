@@ -13,6 +13,8 @@ It is a static site with no build step and no dependencies.
 ```sh
 npm start          # python3 -m http.server 5173, then open http://localhost:5173
 npm test           # headless simulation tests (node --test)
+node tools/playtest/season.mjs   # plays a season through the UI (needs Playwright and npm start); DAYS=, SHOTS=
+node tools/playtest/perf.mjs     # frame cost on the busiest scenes
 ```
 
 ## How it is put together
