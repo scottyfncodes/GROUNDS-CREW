@@ -14,6 +14,9 @@ const gem = '<i class="gem" aria-hidden="true"></i>';
 const word = (kind, c) => (c >= 0.97 ? (kind === 'grass' ? 'Fresh cut' : kind === 'dirt' ? 'Smooth' : 'Crisp') : c >= 0.6 ? (kind === 'grass' ? 'Growing out' : kind === 'dirt' ? 'Scuffed' : 'Fading') : kind === 'grass' ? 'Shaggy' : kind === 'dirt' ? 'Torn up' : 'Faint');
 /** The hands-on job a card makes worth doing yourself. */
 const HERO = { trace: 'Yours today: trace the drawing. The crew can lay the ground.', touchup: 'Yours today: a quick touch-up of the worn patches.', full: 'Yours today: the full cut, by hand.' };
+/** Clock minutes as a plain length, to the nearest five: "45 min", "2 h 10 min". */
+const dur = (min) => { const m = Math.max(5, Math.round(min / 5) * 5), h = Math.floor(m / 60), r = m % 60; return h ? `${h} h${r ? ` ${r} min` : ''}` : `${r} min`; };
+const near5 = (m) => clockText(Math.round(m / 5) * 5);
 const pips = (c) => `<span class="pips" aria-hidden="true">${[0.2, 0.4, 0.6, 0.8, 0.97].map((t) => `<i class="${c >= t ? 'on' : ''}"></i>`).join('')}</span>`;
 
 export class UI {
@@ -84,6 +87,7 @@ export class UI {
         h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>Drive it</button></div>`;
         if (dwhy || why) h += `<p class="why">${esc(dwhy || why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; else if (def.patterned && sim.tutorial < 5) h += `<p class="sub center">Driving yourself, the pattern shows as faint guide lines.</p>`; }
       else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; }
+      if (!active && v < 0.97 && c.pattern !== 'design') h += `<p class="cost">${this.costLine(key, who, def.patterned ? c.pattern : null)}</p>`;
     } else if (this.kind === 'design') {
       const n = countCells(sim.design), who = c.worker ? sim.worker(c.worker) : sim.freeWorker(), why = sim.blocked('mow:outfield', c.worker || undefined);
       h += this.head('Draw for the blimp', 'Paint with a finger. Pinch to zoom in.') + `<div class="padview" id="padview"><canvas class="pad" id="pad" width="${COLS * 20}" height="${ROWS * 20}" aria-label="Outfield drawing pad. Pinch to zoom."></canvas><div class="padzoom"><button type="button" class="pz" data-act="padzoom" data-arg="out" aria-label="Zoom out">−</button><button type="button" class="pz" data-act="padzoom" data-arg="in" aria-label="Zoom in">+</button></div></div>`;
@@ -105,11 +109,12 @@ export class UI {
       h += this.head('The crew', `${sim.workers.length} on the clock`) + `<div class="rows">${sim.workers.map((w) => `<button class="row" type="button" data-act="worker" data-arg="${w.id}"><span><b>${esc(w.name)}</b><span data-status="${w.id}">${esc(sim.statusOf(w))}</span></span><span class="state">${w.job ? Math.round(sim.jobProgress(w.job) * 100) + '%' : 'Free'}</span></button>`).join('')}</div>`;
     } else if (this.kind === 'tasks') {
       const forW = c && c.worker ? sim.worker(c.worker) : null;
-      h += this.head(forW ? `A job for ${forW.name}` : "Today's work", `Field is at ${Math.round(cond.field * 100)}% · ${clockText(sim.clock)}, gates at ${clockText(sim.gate, true)}`) + (forW ? '' : this.tonightBlock()) + `<p class="field-line"><span>Grass <b>${Math.round(cond.grass * 100)}%</b></span><span>Dirt <b>${Math.round(cond.dirt * 100)}%</b></span><span>Lines <b>${Math.round(cond.lines * 100)}%</b></span></p><div class="rows">`;
+      h += this.head(forW ? `A job for ${forW.name}` : "Today's work", `Field is at ${Math.round(cond.field * 100)}% · ${clockText(sim.clock)}, gates at ${clockText(sim.gate, true)}`) + (forW ? '' : this.tonightBlock()) + `<p class="plan">${this.planLine()}</p><p class="field-line"><span>Grass <b>${Math.round(cond.grass * 100)}%</b></span><span>Dirt <b>${Math.round(cond.dirt * 100)}%</b></span><span>Lines <b>${Math.round(cond.lines * 100)}%</b></span></p><div class="rows">`;
+      const todo = sim.todo(), crewW = forW || sim.freeWorker() || sim.workers[0], takes = (key) => { const rider = JOBS[key].equip === 'rider' && !forW; return ` · ${dur(this.jobMins(key, rider ? 'you' : crewW, todo))}${rider ? ' by hand' : ''}`; };
       for (const key in JOBS) { const def = JOBS[key], job = sim.jobs[key];
-        if (def.heat) { if (sim.card.event !== 'heat') continue; const v = sim.watered; h += `<button class="row" type="button" data-act="water"><span><b>${esc(def.label)}</b><span>${pips(v ? 1 : 0)}${v ? 'Watered' : 'Dry in the heat'}</span></span><span class="state ${v && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : v ? 'Done' : `${gem}${PAY[key]}`}</span></button>`; continue; }
+        if (def.heat) { if (sim.card.event !== 'heat') continue; const v = sim.watered; h += `<button class="row" type="button" data-act="water"><span><b>${esc(def.label)}</b><span>${pips(v ? 1 : 0)}${v ? 'Watered' : 'Dry in the heat' + (job ? '' : takes(key))}</span></span><span class="state ${v && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : v ? 'Done' : `${gem}${PAY[key]}`}</span></button>`; continue; }
         const v = cond.areas[def.area], done = v >= 0.97;
-        h += `<button class="row" type="button" data-act="goto" data-arg="${def.area}"><span><b>${esc(def.label)}</b><span>${pips(v)}${esc(word(AREAS[def.area].kind, v))}</span></span><span class="state ${done && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : done ? 'Done' : sim.paid[key] ? 'Touch up' : `${gem}${sim.jobPay(key)}`}</span></button>`; }
+        h += `<button class="row" type="button" data-act="goto" data-arg="${def.area}"><span><b>${esc(def.label)}</b><span>${pips(v)}${esc(word(AREAS[def.area].kind, v))}${done || job ? '' : takes(key)}</span></span><span class="state ${done && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : done ? 'Done' : sim.paid[key] ? 'Touch up' : `${gem}${sim.jobPay(key)}`}</span></button>`; }
       h += '</div>';
     } else if (this.kind === 'shop') {
       const item = (u) => { const own = sim.upgrades[u.id], can = sim.bucks >= u.cost; return `<button class="row" type="button" data-act="buy" data-arg="${u.id}" ${own || !can ? 'disabled' : ''}><span><b>${esc(u.name)}</b><span>${esc(u.blurb)}</span></span><span class="state ${own ? 'ok' : 'price'}">${own ? 'Owned' : gem + u.cost}</span></button>`; };
@@ -164,10 +169,31 @@ export class UI {
     }
   }
 
+  /** One plain sentence: does today's work fit before the gates, with you on the riding mower and the crew on the rest? */
+  planLine() {
+    const sim = this.game.sim, p = sim.dayPlan(), gates = clockText(sim.gate, true), by = near5(p.end);
+    if (p.fit === 'done') return '<b>All done.</b> Open the gates whenever you like.';
+    // only a day with half an hour to spare can earn the early-gates bonus, so only then is it mentioned
+    if (p.fit === 'fits') return `<b>It all fits.</b> You on the riding mower, the crew on the rest: done by about ${by}. Open early on a ready field for a little extra.`;
+    if (p.fit === 'tight') return `<b>It fits, just,</b> with you on the riding mower and nobody kept waiting for a job: done by about ${by}.`;
+    return `<b>It won't all fit.</b> About ${dur(-p.spare)} more work than there is before the ${gates} gates: something gets left or done halfway.`;
+  }
+  /** The estimate's verdict, looked at again every couple of seconds at most (it is only for a prompt). */
+  fitSoon() { const sim = this.game.sim, c = this.cache; if (!c.fit || Math.abs(sim.time - c.fit.t) > 2) c.fit = { t: sim.time, v: sim.dayPlan().fit }; return c.fit.v; }
+  /** Clock minutes a job takes: the crew's time (for one groundskeeper), or yours on the riding mower, just the long grass. */
+  jobMins(key, w, plan = null, pattern = null) { const sim = this.game.sim; if (w === 'you') { const j = (plan || sim.todo()).find((t) => t.key === key); return sim.jobSecs(key, 'you', pattern).done * (j ? j.patchy : 1) * DAY.RATE; } return sim.jobSecs(key, w, pattern).done * DAY.RATE; }
+  /** What a job costs in time, picked now: how long, and when it would be done (or that it would not be, before the gates). */
+  costLine(key, who, pattern = null) {
+    const sim = this.game.sim, gates = clockText(sim.gate, true), when = (m) => (sim.clock + m <= sim.gate ? `done around ${near5(sim.clock + m)}` : `not done before the ${gates} gates`);
+    const w = who || sim.workers[0], crew = this.jobMins(key, w, null, pattern), name = who ? esc(who.name) : 'The crew';
+    let h = `${name}: about ${dur(crew)}, ${when(crew)}.`;
+    if (JOBS[key].equip === 'rider') { const j = sim.todo().find((t) => t.key === key), you = this.jobMins(key, 'you', null, pattern); h += `<br>Driving it${j && j.patchy < 1 ? ', just the long patches' : ''}: about ${dur(you)}, ${when(you)}.`; }
+    return h;
+  }
   tonightBlock() { const sim = this.game.sim, c = sim.card; if (!c.event) return `<p class="tonight"><b>Tonight:</b> the ${esc(c.opp.name)}. Game ${c.game} of ${SEASON_GAMES}. Gates at ${clockText(sim.gate, true)}.</p>`; const met = sim.cardMet();
     return `<p class="tonight"><b>Tonight, ${esc(c.opp.short)}:</b> ${esc(c.text)}${c.bonus ? ` <span class="${met ? 'ok' : 'no'}">${met ? `✓ +${c.bonus}` : `+${c.bonus} if done`}</span>` : met ? ' <span class="ok">✓</span>' : ''}</p>`; }
   /** Show tonight's card for a few seconds at the start of a day. */
-  showCard() { const sim = this.game.sim, c = sim.card, el = $('today'), hero = HERO[c.hero] ? `<em>${HERO[c.hero]}</em>` : ''; el.innerHTML = `<b>vs ${esc(c.opp.name)} <span>GAME ${c.game} OF ${SEASON_GAMES} · GATES ${clockText(sim.gate, true)}</span></b><p>${esc(c.text)}${c.bonus ? ` <strong>+${c.bonus}</strong>` : ''}</p>${hero}`; el.hidden = false; this.cardT = 10; }
+  showCard() { const sim = this.game.sim, c = sim.card, el = $('today'), hero = HERO[c.hero] ? `<em>${HERO[c.hero]}</em>` : ''; const plan = this.planLine(); el.innerHTML = `<b>vs ${esc(c.opp.name)} <span>GAME ${c.game} OF ${SEASON_GAMES} · GATES ${clockText(sim.gate, true)}</span></b><p>${esc(c.text)}${c.bonus ? ` <strong>+${c.bonus}</strong>` : ''}</p>${hero}${plan ? `<p class="plan">${plan}</p>` : ''}`; el.hidden = false; this.cardT = 10; }
   hideCard() { $('today').hidden = true; this.cardT = 0; }
   /** The drawing pad: the outfield seen straight down, one square per 16 ft; drag to paint or erase. */
   drawPad() {
@@ -247,7 +273,7 @@ export class UI {
       const f = sim.freeWorker(), busy = Object.keys(sim.jobs).length;
       if (sim.tutorial === 0) { prompt = 'Tap the outfield. You’re driving.'; hint = 'outfield'; }
       else if (sim.tutorial === 3 && f) { if (cond && cond.areas.outfield < 0.97 && !sim.equip.rider && !sim.jobs['mow:outfield']) { prompt = `${f.name} can finish the outfield. Tap it.`; hint = 'outfield'; } else { prompt = `${f.name} is free. The infield dirt could use a drag.`; hint = 'skin'; } }
-      else if (sim.tutorial === 4 && sim.doneToday >= 2 && !busy && !sim.equip.rider) prompt = `The gates open at ${clockText(sim.gate, true)} on their own. Ready sooner? Open early.`;
+      else if (sim.tutorial === 4 && sim.doneToday >= 2 && !busy && !sim.equip.rider) prompt = `The gates open at ${clockText(sim.gate, true)} on their own.${this.fitSoon() === 'fits' ? ' Ready sooner? Open early for a little extra.' : ' Or open them yourself when you’re happy.'}`;
       else if (sim.trace && !sim.equip.rider && cond && cond.areas.outfield >= 0.97) { prompt = 'The ground is laid. Tap the outfield to trace your drawing.'; hint = 'outfield'; }
       else if (sim.dh && sim.clock < sim.gate - 30) { prompt = `Between games. Touch up the patches before ${clockText(sim.gate, true)}.`; hint = cond && cond.areas.outfield < 0.97 && !sim.equip.rider ? 'outfield' : null; }
       else if (sim.tutorial >= 5 && sim.clock < DAY.START + 75 && !busy && !sim.equip.rider && sim.card.hero && cond && cond.areas.outfield < 0.97) { prompt = sim.card.hero === 'trace' ? 'Draw for the blimp tonight. Tap the outfield.' : sim.card.hero === 'touchup' ? 'Cool night. Drive out and touch up the worn patches.' : sim.card.event === 'tv' ? 'Cut the outfield yourself: the cameras want rolled stripes.' : 'Tap the outfield to cut it yourself, and send the crew elsewhere.'; hint = 'outfield'; }

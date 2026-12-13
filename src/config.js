@@ -23,12 +23,12 @@ export const FEEL = {
   CARRY_SPEED: 30,             // on foot with hand equipment
   RIDER_SPEED: 46,             // riding mower, cutting or travelling
   RIDER_PRO_MULT: 1.5,         // Better Mower upgrade
-  PUSH_SPEED: 22,              // walk-behind reel mower
+  PUSH_SPEED: 13,              // walk-behind reel mower, ft/s of lane (hand tools are the slow, careful work)
   TURN_SLOW: 0.55,             // speed factor on the short link between two passes
-  MAT_SPEED: 24,               // drag mat
+  MAT_SPEED: 14,               // drag mat
   MAT_PRO_MULT: 1.6,           // Professional Drag Mat upgrade
-  RAKE_SPEED: 9,
-  CHALK_SPEED: 16,
+  RAKE_SPEED: 4.5,
+  CHALK_SPEED: 9,
   HOSE_SPEED: 7,               // setting a sprinkler: a slow little circle at each head
   RIDER_WIDTH: 24,             // stripe width, ft
   PUSH_WIDTH: 12,
@@ -44,12 +44,13 @@ export const FEEL = {
   DRIVE_YAW_MAX: 2.8,          // rad/s: at speed the turn is wider than the tightest; the tightest is taken at 2.8 × 12 = 34 ft/s
   DRIVE_UTURN: 1.75,           // rad: on a lane guide, a finger this far behind the heading means "turn round onto the next lane"
   DRIVE_EASE: 0.3,             // rad: steering further off than this eases the speed down toward what the tightest turn allows
+  DRIVE_UTURN_BIAS: 0.25,     // a thumb swung past the next lane still means the next lane: two over needs it 1.75 lanes across
   DRIVE_YAW_ACC: 9,            // rad/s²: how quickly the wheel comes round (the weight in the steering)
   DRIVE_STEER: 3.2,            // yaw rate per radian of heading error
   DRIVE_STEADY: 0.045,         // rad: finger wobble smaller than this is ignored, so a held line stays a line
   DRIVE_ASSIST: 0.9,           // rad/s: a nudge onto a guide line when you are already within a few degrees of it
   DRIVE_LIFT: 0.7,             // rad/s: turning harder than this, the deck lifts over grass already cut today
-  DRIVE_MAGNET: 6,             // ft: that close to a guide lane's middle, you are drawn onto it
+  DRIVE_MAGNET: 8,             // ft: that close to a guide lane's middle, you are drawn onto it (a thumb a third of a lane out still finds it)
   DRIVE_SNAP: 0.16,            // rad: with the guide on, a finger this close to a guide line's direction means "along the line"
   DRIVE_THROTTLE_FT: 46,       // a finger this far ahead of the mower (in ground feet) is full throttle
   DRIVE_ZOOM: 1.7,             // ride-along camera, times the whole-park scale
@@ -82,7 +83,28 @@ export const DAY = {
   WARN: 60,                    // this long before the gates, someone says so
   EARLY_STEP: 30, EARLY_PAY: 5, EARLY_MAX: 20,   // gates opened early on a ready field: 5 per half hour, up to 20
   BETWEEN: 90,                 // a doubleheader: clock minutes from the first final to the second game's gates
-  TOUCHUP: 0.06,               // a cool night grows this share of the usual overnight growth: only the worn patches need a mower
+  TOUCHUP: 0.03,               // a cool night grows this share of the usual overnight growth: only the worn patches need a mower
+};
+
+// What each part of the field counts for in the field score: its job in a game, not its square feet. Grass, dirt and lines
+// split the score 50/30/20; within them the infield grass and the mound count far more than their size.
+export const FIELD = { GRASS: 0.5, DIRT: 0.3, LINES: 0.2, outfield: 0.6, infield: 0.25, foul: 0.15, skin: 0.7, mound: 0.3 };
+
+// The night between games: what grows back, what gets scuffed, what fades. Out of 255 (0 is a finished surface).
+export const WEAR = {
+  GROW: 140, GROW_VAR: 46,                      // grass grows this much overnight, plus up to GROW_VAR more in places
+  SCUFF: 120, SCUFF_MF: 0.3, SCUFF_VAR: 60,     // dirt is scuffed this much, more where it was already rough, plus up to SCUFF_VAR
+  SCUFF_LANE: 90, SCUFF_RAIN: 80,               // extra on the base paths, and extra after rain
+  CHALK_KEEP: 0.2, CHALK_KEEP_VAR: 0.25, CHALK_KEEP_PLATE: 0.12,   // share of the chalk left by morning (least around the plate)
+};
+
+// The morning estimate: does today's work fit before the gates?
+export const PLAN = {
+  ROLL: 3,                     // s: getting on the riding mower and rolling out
+  REACT: 3,                    // s: noticing a groundskeeper is free and giving them the next job
+  DETOUR: 1.25,                // walking round the field's edge is this much longer than straight across
+  PATCH_BASE: 0.45, PATCH_K: 1.7,   // a hand touch-up takes this share of a full cut, plus PATCH_K × the share still long
+  ROOM: DAY.EARLY_STEP,        // clock minutes to spare and it "fits" (and the early-gates bonus is in reach); less is "tight"
 };
 
 export const BLIMP = [0, 0, 15, 30];   // bucks for one, two and three stars
@@ -144,7 +166,7 @@ export const PATTERNS = [
   { id: 'freehand', name: 'Your own lines', hidden: true },   // what a hand-cut outfield is called when it follows no pattern
   { id: 'ground', name: 'Laid for a drawing', hidden: true },  // the crew's half of a traced design: every lane mown out, light
 ];
-export const REQUESTABLE = ['classic', 'diagonal', 'checker'];
+export const REQUESTABLE = ['classic', 'diagonal'];   // a special request only asks for a cut that fits in a day (a checkerboard is two full cuts)
 
 export const SAVE_KEY = 'grounds-crew-save';
 export const SAVE_VERSION = 3;

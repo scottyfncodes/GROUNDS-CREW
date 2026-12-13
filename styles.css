@@ -71,8 +71,8 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 /* tonight's card: a ticket stub under the top bar */
 .today { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--sat) + 60px); width: min(calc(100% - 2 * var(--s3)), 400px); display: grid; grid-template-columns: auto 1fr; gap: 2px var(--s3); align-items: center; text-align: left;
   background: var(--cream); border: 2px solid var(--navy); border-radius: var(--radius); box-shadow: var(--edge); padding: var(--s2) var(--s3); animation: rise .2s ease-out; }
-.today b { font: 400 var(--t-s)/1.1 var(--display); grid-column: 1 / -1; display: flex; justify-content: space-between; gap: var(--s2); }
-.today b span { font: 600 var(--t-xs)/1.4 var(--body); letter-spacing: .12em; color: var(--brick); }
+.today > b { font: 400 var(--t-s)/1.1 var(--display); grid-column: 1 / -1; display: flex; justify-content: space-between; gap: var(--s2); }
+.today > b span { font: 600 var(--t-xs)/1.4 var(--body); letter-spacing: .12em; color: var(--brick); }
 .today p { grid-column: 1 / -1; font-size: var(--t-s); font-weight: 400; line-height: 1.25; }
 .tonight { border: 2px dashed rgba(43, 58, 85, .45); border-radius: var(--radius); padding: var(--s2) var(--s3); margin: 0 0 var(--s3); font-size: var(--t-s); font-weight: 400; }
 .tonight b { font-weight: 600; } .tonight .ok { color: var(--green); font-weight: 600; } .tonight .no { color: var(--brick); font-weight: 600; }
@@ -201,6 +201,9 @@ body:not([data-mode="day"]) .crewstrip { display: none; }
 /* tomorrow's card on the summary */
 .nextcard { margin: var(--s3) 0 0; padding: var(--s2) var(--s3); border: 2px dashed rgba(43, 58, 85, .35); border-radius: var(--radius); text-align: left; }
 .nextcard small { display: block; font-size: var(--t-xs); letter-spacing: .1em; color: var(--brick); font-weight: 600; } .nextcard b { font: 400 var(--t-m)/1.2 var(--display); } .nextcard p { font-size: var(--t-s); line-height: 1.3; margin-top: 2px; }
+.plan { font-size: var(--t-s); font-weight: 400; line-height: 1.3; margin: 0 0 var(--s3); } .plan b { font-weight: 600; color: var(--navy); }
+.today .plan { grid-column: 1 / -1; margin: 2px 0 0; font-size: var(--t-xs); }
+.cost { font-size: var(--t-s); color: var(--muted); font-weight: 400; line-height: 1.3; text-align: center; margin-top: var(--s2); }
 .today em { grid-column: 1 / -1; font-style: normal; font-size: var(--t-xs); font-weight: 600; letter-spacing: .02em; color: var(--green); }
 .seg { display: inline-flex; gap: 6px; } .seg .opt { min-height: 40px; }
 /* a short landscape phone: the crew cards ride in the empty middle of the status row, clear of the field and the stick */

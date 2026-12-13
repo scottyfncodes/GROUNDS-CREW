@@ -54,8 +54,10 @@ summary gives you a postcard of the field from above to save or share.
 Each in-game day is one home game in a 12-game season against five rival clubs. The day runs on a clock from 8 AM:
 the light moves from morning to golden hour, and the gates open by themselves at the card's time (6 PM, or 1 PM for a
 day game). Two groundskeepers can't do everything before then, so you are the extra pair of hands: drive the mower
-yourself, or lay a few stripes and **Park it** for the crew to finish in your pattern. A ready field opened early earns
-a little more.
+yourself, or lay a few stripes and **Park it** for the crew to finish in your pattern. Each morning says plainly whether
+today's work fits before the gates, and each job says how long it takes; on most days something has to give, and a
+clean drive plus a smart order of jobs is what finishes everything. On a day with time to spare, a ready field opened
+early earns a little more.
 
 Every night after the first has a card, dealt so the same one never comes twice running: a pattern the visiting
 manager wants, a drawing for the blimp, TV cameras that want hand-cut stripes, a day game after a cool night (just the

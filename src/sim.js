@@ -1,7 +1,7 @@
 // The simulation: crew state machines, job scheduling, the day loop, the economy. Fixed timestep, no DOM.
 // Everything visible is derived from this state; the renderer and UI only read it.
 
-import { FEEL, PAY, UPGRADES, PATTERNS, SEASON_GAMES, CHARM, HAND_BONUS, DAY, LIGHT_WORK, LAY } from './config.js';
+import { FEEL, PAY, UPGRADES, PATTERNS, SEASON_GAMES, CHARM, HAND_BONUS, DAY, LIGHT_WORK, LAY, PLAN } from './config.js';
 import { tonight, cardMet, seasonOf, league } from './season.js';
 import { mulberry } from './rng.js';
 import { emptyDesign, maskOf, countCells, packDesign, unpackDesign } from './design.js';
@@ -59,6 +59,9 @@ export class Sim {
     this._crew();
   }
 
+  /** A brand-new park takes its own seed (saved with it): its season's cards, its league, the wear of its nights. */
+  reseed(seed) { this.seed = seed; this.card = tonight(this.seed, this.day); this.gate = this.card.gate; this.rng = mulberry(this.seed); }
+
   _crew() {
     const want = this.upgrades.crew3 ? 3 : 2;
     while (this.workers.length < want) { const c = CREW[this.workers.length], h = NAV.idle[this.workers.length];
@@ -114,6 +117,57 @@ export class Sim {
     return null;
   }
   jobProgress(job) { return job.total ? Math.min(1, job.done / job.total) : 0; }
+  /** The route a job would take now (mowing in `pick`, or the area's current pattern). Geometry never changes, so routes are kept. */
+  _route(key, pick = null) {
+    const def = JOBS[key], pattern = def.patterned ? pick || this.patterns[def.area] || 'classic' : '', design = pattern === 'design';
+    const id = key + pattern + (design ? packDesign(this.design) : ''), cache = (this._routes ||= new Map()); if (cache.has(id)) return cache.get(id);
+    const segs = def.type === 'mow' ? mowRoute(def.area, pattern, def.equip === 'rider' ? FEEL.RIDER_WIDTH : FEEL.PUSH_WIDTH, NAV.gateIn, design ? maskOf(this.design.slice()) : null).segs : def.type === 'drag' ? dragRoute().segs : def.type === 'rake' ? rakeRoute().segs : def.type === 'water' ? waterRoute().segs : chalkRoute().segs;
+    if (cache.size > 24) cache.clear(); cache.set(id, segs); return segs;
+  }
+  /**
+   * About how long a job takes from a standing start, in simulation seconds: `done` when the work is finished, `free` when the
+   * gear is back in the shed. A groundskeeper walks to the gear, out to the work, does it, and brings it back; you on the
+   * riding mower just drive (about the crew's pace: a clean hand cut runs level with them).
+   */
+  jobSecs(key, w = this.workers[0], pattern = null) {
+    const def = JOBS[key], segs = this._route(key, pattern), you = w === 'you', sp = this._speeds({ equip: def.equip, pace: you ? 1 : w.pace }), park = NAV.park[def.equip];
+    let t = 0; for (const sg of segs) t += dist(sg.a, sg.b) / (sg.work ? sp.work : sg.fast ? sp.work * 1.6 : sp.link);
+    if (you) return { done: t, free: t };
+    const from = w.job ? NAV.door : [w.x, w.y], walk = (dist(from, park) / (FEEL.WALK_SPEED * w.pace) + dist(park, segs[0].a) / sp.travel) * PLAN.DETOUR;
+    const done = FEEL.ASSIGN_HOP + FEEL.COLLECT_TIME + walk + t + FEEL.FINISH_TIME; return { done, free: done + (dist(segs[segs.length - 1].b, park) / sp.travel) * PLAN.DETOUR + FEEL.RETURN_TIME };
+  }
+  /** What is still to do today: each job that needs doing, how long it takes, and how much is left of it. */
+  todo() {
+    const c = this.cond || this.refresh(); if (this._todo && this._todo.at === this.time && this._todo.c === c && this._todo.n === this.jobSerial) return this._todo.out; const out = [];
+    for (const key in JOBS) { const def = JOBS[key], job = this.jobs[key];
+      if (def.heat) { if (this.card.event !== 'heat' || this.watered >= 1) continue; } else if (c.areas[def.area] >= 0.97 && !job) continue;
+      const v = def.heat ? 0 : c.areas[def.area], m = def.heat ? 0 : Math.min(v, (this.morning && this.morning[def.area]) ?? v);
+      // a job under way has its own progress; grass you are cutting by hand is as far along as the area is
+      const left = job ? 1 - this.jobProgress(job) : def.equip === 'rider' && this.drive && m < 0.97 ? Math.min(1, Math.max(0, (0.97 - v) / (0.97 - m))) : 1;
+      // by hand you cut only what is long: a morning of worn patches is a quick touch-up, though the crew still mow it all
+      const patchy = def.equip === 'rider' && !job ? Math.min(1, PLAN.PATCH_BASE + PLAN.PATCH_K * this.surface.longShare(AREAS[def.area].id)) : 1;
+      out.push({ key, area: def.area, rider: def.equip === 'rider', job, left, patchy }); }
+    this._todo = { at: this.time, c, n: this.jobSerial, out }; return out;   // one answer per moment: a sheet asks several times a render
+  }
+  /**
+   * Does today's work fit before the gates? The best split: you take the riding mower's jobs one after another, the crew
+   * the hand jobs, longest first, each to whoever is free soonest. `end` is the clock when the last job would be done.
+   */
+  dayPlan() {
+    // each groundskeeper: `t` when they are free again, `d` when their last job's work is done
+    const todo = this.todo(), crew = this.workers.map((w) => ({ w, t: 0, d: 0 })), give = (k, e, f = 1) => { k.d = k.t + e.done * f; k.t += e.free * f; }, hand = [];
+    // you: the riding mower's jobs one after another, starting once a groundskeeper out on it has brought it back
+    let you = 0, wait = 0; const drive = (j) => { you += this.jobSecs(j.key, 'you').done * j.left * j.patchy; };
+    for (const j of todo) {
+      if (j.job) { const k = crew.find((c) => c.w === j.job.worker); if (k) { give(k, this.jobSecs(j.key, k.w), j.left); if (j.rider) wait = k.t; } else drive(j); continue; }   // else a hand-off queued behind you
+      if (j.rider) drive(j); else hand.push(j);
+    }
+    if (you) you += wait;
+    hand.map((j) => ({ j, s: this.jobSecs(j.key, this.workers[0]).free })).sort((a, b) => b.s - a.s).forEach(({ j }) => { const k = crew.reduce((a, b) => (b.t < a.t ? b : a)); k.t += PLAN.REACT; give(k, this.jobSecs(j.key, k.w)); });
+    if (you && !this.drive) you += PLAN.ROLL;
+    const secs = Math.max(you, ...crew.map((c) => c.d)), end = this.clock + secs * DAY.RATE, spare = this.gate - end;
+    return { todo, secs, end, spare, fit: !todo.length ? 'done' : spare >= PLAN.ROOM ? 'fits' : spare >= 0 ? 'tight' : 'over' };
+  }
   statusOf(w) {
     const j = w.job, d = j && JOBS[j.key];
     switch (w.state) {
