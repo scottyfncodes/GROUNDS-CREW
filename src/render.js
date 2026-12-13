@@ -4,9 +4,10 @@
 
 import { PAL, FEEL } from './config.js';
 import { BOUNDS, RES, GW, GH, S2, BASE, FIRST, SECOND, THIRD, MOUND, WALL_H, SHED, NAV, GATE_T, fenceR, foulW, linePt, region, RG, AREAS, clamp, lerp } from './geometry.js';
-import { hash2, wx, wy } from './surface.js';
-import { patternParity } from './routes.js';
-import { maskOf } from './design.js';
+import { hash2, wx, wy, toneOf } from './surface.js';
+import { patternLay } from './routes.js';
+import { maskOf, cellAt, PAINTABLE } from './design.js';
+import { GUIDE_AXES } from './drive.js';
 import { ST } from './sim.js';
 import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
 
@@ -20,7 +21,7 @@ const BOARD = { x: -62, w: 124, y: 440, z: 26, h: 48 };
 export class Renderer {
   constructor(canvas, sim, surface) {
     this.cv = canvas; this.g = canvas.getContext('2d'); this.sim = sim; this.surface = surface;
-    this.cam = { x: 0, y: 190, s: 0.74 }; this.director = true; this.speed = 1; this.cat = { state: 'off', t: 18, a: 0, dir: 1, step: 0 }; this.walkers = []; this.walkT = 0; this.fw = []; this.teams = {}; this.to = { ...this.cam }; this.home = { ...this.cam }; this.insets = { top: 60, bottom: 100 }; this.follow = null; this.userMoved = false;
+    this.cam = { x: 0, y: 190, s: 0.74 }; this.director = true; this.speed = 1; this.cat = { state: 'off', t: 18, a: 0, dir: 1, step: 0 }; this.walkers = []; this.walkT = 0; this.fw = []; this.teams = {}; this.to = { ...this.cam }; this.home = { ...this.cam }; this.insets = { top: 60, bottom: 100 }; this.follow = null; this.userMoved = false; this.driveZ = 1; this.driveOff = [0, 0]; this.finger = null; this.hold = null;
     this.L = { morning: 1, afternoon: 0, golden: 0, night: 0 }; this.lamps = 0;
     this.parts = []; this.sparks = []; this.sheens = []; this.flash = 0; this.floats = []; this.routeFx = null; this.hint = null; this.preview = null; this.selected = null; this.overlays = {};
     this.dpr = 1; this.slow = 0; this.t = 0; this.reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -63,8 +64,9 @@ export class Renderer {
   clearFx() { this.parts.length = this.sparks.length = this.sheens.length = this.floats.length = 0; this.routeFx = null; }
   /** Jump the camera to where it is heading (used after time is skipped). */
   snap() { if (this.follow) { const w = this.sim.worker(this.follow); if (w) { this.to.x = w.x; this.to.y = w.y + 14; this.to.s = Math.max(this.to.s, this.home.s * 1.9); } } this.cam = { ...this.to }; }
-  panBy(dx, dy) { this.follow = null; this.userMoved = true; this.to.x = clamp(this.to.x - dx / this.cam.s, -270, 270); this.to.y = clamp(this.to.y + dy / (this.cam.s * K), -110, 450); this.cam.x = this.to.x; this.cam.y = this.to.y; }
+  panBy(dx, dy) { if (this.sim.drive && this.sim.drive.phase !== 'home') { this.driveOff[0] = clamp(this.driveOff[0] - dx / this.cam.s, -160, 160); this.driveOff[1] = clamp(this.driveOff[1] + dy / (this.cam.s * K), -160, 160); return; } this.follow = null; this.userMoved = true; this.to.x = clamp(this.to.x - dx / this.cam.s, -270, 270); this.to.y = clamp(this.to.y + dy / (this.cam.s * K), -110, 450); this.cam.x = this.to.x; this.cam.y = this.to.y; }
   zoomAt(sx, sy, factor) {
+    if (this.sim.drive && this.sim.drive.phase !== 'home') { this.driveZ = clamp(this.driveZ * factor, 0.55, 1.8); return; }
     const before = this.toWorld(sx, sy); this.userMoved = true; const s = clamp(this.cam.s * factor, this.minS, FEEL.ZOOM_MAX); this.cam.s = this.to.s = s;
     const after = this.toWorld(sx, sy); this.cam.x = this.to.x = clamp(this.cam.x + before[0] - after[0], -270, 270); this.cam.y = this.to.y = clamp(this.cam.y + before[1] - after[1], -110, 450);
   }
@@ -115,7 +117,9 @@ export class Renderer {
 
   puff(x, y, z, color, n, spread, up, life) { if (this.parts.length > 260) return; for (let i = 0; i < n; i++) this.parts.push({ x: x + (Math.random() - 0.5) * spread, y: y + (Math.random() - 0.5) * spread, z, vx: (Math.random() - 0.5) * 9, vy: (Math.random() - 0.5) * 9, vz: up * (0.5 + Math.random()), life: life * (0.6 + Math.random() * 0.6), max: life, c: color, s: 1 }); }
   on(type, d) {
-    if (type === 'stripe') { if (d.job.type === 'mow') { if (this.sheens.length > 2) this.sheens.shift(); this.sheens.push({ seg: d.seg, t: 0, first: d.first }); if (d.first) this.floats.push({ x: d.seg.lane ? d.seg.lane[d.seg.lane.length >> 1][0] : (d.seg.a[0] + d.seg.b[0]) / 2, y: d.seg.lane ? d.seg.lane[d.seg.lane.length >> 1][1] : (d.seg.a[1] + d.seg.b[1]) / 2, z: 10, t: 0, text: 'First stripe!', big: true }); } if (this.sparks.length > 3) this.sparks.shift(); if (!d.seg.lane) this.sparks.push({ a: d.seg.b, b: d.seg.a, t: 0, chalk: d.job.type === 'chalk' }); }
+    if (type === 'stripe' && d.hand) { const p = d.seg.lane[d.seg.lane.length >> 1], q = d.q; this.floats.push({ x: p[0], y: p[1], z: 12, t: 0, text: d.first ? 'First stripe!' : q >= 0.9 ? 'True!' : q >= 0.75 ? 'Nice line' : q >= 0.5 ? 'Bit wavy' : 'Wobbly', big: !!d.first }); }
+    if (type === 'bump') this.puff(d.x, d.y, 2, '#d9b38c', 6, 6, 8, 0.6);
+    if (type === 'stripe') { if (d.job.type === 'mow') { if (this.sheens.length > 2) this.sheens.shift(); this.sheens.push({ seg: d.seg, t: 0, first: d.first || d.rolled }); if (d.first && !d.hand) this.floats.push({ x: d.seg.lane ? d.seg.lane[d.seg.lane.length >> 1][0] : (d.seg.a[0] + d.seg.b[0]) / 2, y: d.seg.lane ? d.seg.lane[d.seg.lane.length >> 1][1] : (d.seg.a[1] + d.seg.b[1]) / 2, z: 10, t: 0, text: 'First stripe!', big: true }); } if (this.sparks.length > 3) this.sparks.shift(); if (!d.seg.lane) this.sparks.push({ a: d.seg.b, b: d.seg.a, t: 0, chalk: d.job.type === 'chalk' }); }
     else if (type === 'jobdone') { if (d.pay) this.floats.push({ x: d.worker.x, y: d.worker.y, z: 34, t: 0, text: `+${d.pay}` }); this.puff(d.worker.x, d.worker.y, 22, PAL.brassYellow, 10, 14, 16, 1.1); }
     else if (type === 'workstart') this.routeFx = null;
     else if (type === 'firework') { const pal = [['#ffd27a', '#fff3c4'], ['#ff8a7a', '#ffd0c4'], ['#9fd0ff', '#e8f4ff'], ['#b8ff9a', '#f0ffe0'], ['#e0a8ff', '#f6e8ff']][d.hue % 5]; for (let i = 0; i < 46; i++) { const a = (i / 46) * Math.PI * 2, v = 26 + Math.random() * 10; this.fw.push({ x: d.x, y: d.y, z: d.z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, life: 1.3 + Math.random() * 0.5, c: pal[i % 2] }); } this.flash = Math.max(this.flash, 0.35); }
@@ -131,9 +135,21 @@ export class Renderer {
         if (!inA(i, j)) continue; const edge = !inA(i - 1, j) || !inA(i + 1, j) || !inA(i, j - 1) || !inA(i, j + 1) || !inA(i - 2, j) || !inA(i + 2, j) || !inA(i, j - 2) || !inA(i, j + 2), o = (j * w + i) * 4; D[o] = 255; D[o + 1] = 248; D[o + 2] = 225; D[o + 3] = edge ? 235 : 38; } });
   }
   previewOverlay(area, pattern) {
-    const S = this.surface, id = AREAS[area].id, dz = pattern === 'design', par = patternParity(area, pattern, area === 'infield' ? FEEL.PUSH_WIDTH : FEEL.RIDER_WIDTH, dz ? maskOf(this.sim.design) : null);
+    const S = this.surface, id = AREAS[area].id, dz = pattern === 'design', lay = patternLay(area, pattern, area === 'infield' ? FEEL.PUSH_WIDTH : FEEL.RIDER_WIDTH, dz ? maskOf(this.sim.design) : null);
     const key = `p:${area}:${pattern}${dz ? ':' + this.sim.designV : ''}`; if (dz) for (const k in this.overlays) if (k.startsWith(`p:${area}:design:`) && k !== key) delete this.overlays[k];
-    return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== id) continue; const p = par(wx(i * 2), wy(j * 2)), o = (j * w + i) * 4; if (p) { D[o] = 215; D[o + 1] = 240; D[o + 2] = 160; D[o + 3] = 105; } else { D[o] = 30; D[o + 1] = 70; D[o + 2] = 40; D[o + 3] = 80; } } });
+    return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== id) continue; const v = lay(wx(i * 2), wy(j * 2)), t = clamp(toneOf(v[0] * 127, v[1] * 127), 0, 1), o = (j * w + i) * 4; D[o] = lerp(30, 215, t); D[o + 1] = lerp(70, 240, t); D[o + 2] = lerp(40, 160, t); D[o + 3] = lerp(80, 105, t); } });
+  }
+  /** Faint chalk guide lines for driving: the lane edges of a pattern, or, tracing a design, the squares to drive home over. */
+  guideOverlay(guide, stage) {
+    const S = this.surface, W = FEEL.RIDER_WIDTH, dz = guide === 'design', key = `g:${guide}:${stage || ''}${dz ? ':' + this.sim.designV : ''}`, design = this.sim.design;
+    if (!this.overlays[key]) for (const k in this.overlays) if (k.startsWith('g:')) delete this.overlays[k];
+    const dirs = dz ? GUIDE_AXES.classic : GUIDE_AXES[guide], line = (f) => f < 0.035 || f > 0.965, fr = (v) => ((v / W) % 1 + 1) % 1;
+    return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== AREAS.outfield.id) continue; const x = wx(i * 2), y = wy(j * 2), o = (j * w + i) * 4;
+      if (dz && stage === 'trace') { const c = cellAt(x, y); if (c < 0 || !PAINTABLE[c] || !design[c]) continue; const e = cellAt(x + 2, y) !== c || cellAt(x - 2, y) !== c || cellAt(x, y + 2) !== c || cellAt(x, y - 2) !== c; D[o] = 247; D[o + 1] = 243; D[o + 2] = 232; D[o + 3] = e ? 200 : 46; continue; }
+      let on = false;
+      if (guide === 'arcs') { const r = Math.hypot(x, y); on = line(fr(r)) && (Math.floor(Math.atan2(x, y) * r / 7) & 1) === 0; }
+      else for (const d of dirs || []) { const u = x * -d[1] + y * d[0], v = x * d[0] + y * d[1]; if (line(fr(u)) && (Math.floor(v / 7) & 1) === 0) { on = true; break; } }
+      if (on) { D[o] = 247; D[o + 1] = 243; D[o + 2] = 232; D[o + 3] = 170; } } });
   }
 
   // ---- frame -------------------------------------------------------------------------------------------
@@ -146,9 +162,22 @@ export class Renderer {
     this._dt = dt;
     if (this.follow) { const w = sim.worker(this.follow); if (w) { this.to.x = w.x; this.to.y = w.y + 14; this.to.s = Math.max(this.to.s, this.home.s * 1.9); } }
     const gdp = sim.gameday && sim.gameday.phase; if (gdp === 'blimp' && !this.userMoved) { const sc = this.home.s * 1.18; this.to = { x: 0, y: 250, s: sc }; }
-    const directing = this.direct();
-    const rate = directing ? 0.03 : FEEL.CAMERA_EASE, e = this.reduced ? 1 : 1 - Math.pow(1 - rate, dt * 60), es = this.reduced ? 1 : 1 - Math.pow(1 - (directing ? 0.022 : rate), dt * 60);
-    c.x += (this.to.x - c.x) * e; c.y += (this.to.y - c.y) * e; c.s += (this.to.s - c.s) * es;
+    // driving: while a finger is down the mower stays put on the screen and the park slides under it, so a finger held
+    // still means a straight line; lift it and the camera eases ahead of the mower, then back to show your work
+    const dv = sim.drive; let directing = false, locked = false;
+    if (dv && dv.phase !== 'home' && sim.mode === 'day') { const b = dv.boss, bx = lerp(b.px, b.x, alpha), by = lerp(b.py, b.y, alpha), sp = clamp(dv.v / FEEL.DRIVE_MAX, 0, 1), still = dv.stopT > 1.1 && dv.phase === 'drive';
+      if (this.finger && dv.phase === 'drive') {
+        if (!this.hold) this.hold = [(bx - c.x) * c.s, (by - c.y) * c.s * K];
+        c.x = bx - this.hold[0] / c.s; c.y = by - this.hold[1] / (c.s * K); this.to = { x: c.x, y: c.y, s: c.s }; locked = true; this.driveOff = [0, 0];
+      } else {
+        this.hold = null; const lead = 10 + 34 * sp, base = this.home.s * FEEL.DRIVE_ZOOM * this.driveZ;
+        this.to = still ? { x: clamp(lerp(bx, 0, 0.3), -215, 215) + this.driveOff[0], y: clamp(lerp(by, 250, 0.3), -20, 380) + this.driveOff[1], s: Math.max(this.home.s, base * 0.72) }
+          : { x: clamp(bx + b.heading[0] * lead, -250, 250) + this.driveOff[0], y: clamp(by + b.heading[1] * lead * 0.85 + 8, -40, 420) + this.driveOff[1], s: base * (1 - 0.1 * sp) };
+      }
+      this.riding = true;
+    } else { this.hold = null; if (this.riding) { this.riding = false; this.driveOff = [0, 0]; if (!this.userMoved) this.to = { ...this.home }; } directing = this.direct(); }
+    const rate = this.riding ? 0.09 : directing ? 0.03 : FEEL.CAMERA_EASE, e = this.reduced ? 1 : 1 - Math.pow(1 - rate, dt * 60), es = this.reduced ? 1 : 1 - Math.pow(1 - (directing ? 0.022 : rate), dt * 60);
+    if (!locked) { c.x += (this.to.x - c.x) * e; c.y += (this.to.y - c.y) * e; c.s += (this.to.s - c.s) * es; }
     for (const k of LIGHTS) { const tgt = sim.light === k ? 1 : 0, rate = dt / (this.reduced ? 0.4 : FEEL.LIGHT_SECONDS); this.L[k] = clamp(this.L[k] + clamp(tgt - this.L[k], -rate, rate), 0, 1); }
     const Lsum = LIGHTS.reduce((n, k) => n + this.L[k], 0) || 1, L = {}; for (const k of LIGHTS) L[k] = this.L[k] / Lsum;
     this.flash = Math.max(0, this.flash - dt * 1.6);
@@ -194,6 +223,7 @@ export class Renderer {
     g.drawImage(S.canvas, X(BOUNDS.x0), Y(BOUNDS.y1), GW / RES * s, GH / RES * s * K); g.imageSmoothingEnabled = false;
     const ov = (cvs, a) => { g.globalAlpha = a; g.imageSmoothingEnabled = true; g.drawImage(cvs, X(BOUNDS.x0), Y(BOUNDS.y1), GW / RES * s, GH / RES * s * K); g.imageSmoothingEnabled = false; g.globalAlpha = 1; };
     if (this.preview) ov(this.previewOverlay(this.preview.area, this.preview.pattern), 0.85);
+    if (dv && dv.guide && dv.showGuide && dv.phase === 'drive') ov(this.guideOverlay(dv.guide, dv.stage), 0.5);
     if (this.hint) ov(this.areaOverlay(this.hint), this.reduced ? 0.7 : 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(t * 3.2)));
     if (this.selected && AREAS[this.selected]) ov(this.areaOverlay(this.selected), 0.95);
     if (this.routeFx) { const r = this.routeFx; r.t += dt; const a = clamp(1.6 - r.t, 0, 1) * 0.75; if (a <= 0) this.routeFx = null; else { g.strokeStyle = `rgba(255,248,225,${a})`; g.lineWidth = Math.max(1, 1.2 * s); g.setLineDash([5 * s, 5 * s]); g.lineDashOffset = -t * 30; g.beginPath(); for (const sg of r.segs) { g.moveTo(X(sg.a[0]), Y(sg.a[1])); g.lineTo(X(sg.b[0]), Y(sg.b[1])); } g.stroke(); g.setLineDash([]); } }
@@ -270,6 +300,7 @@ export class Renderer {
   _actors(alpha) {
     const sim = this.sim, out = [];
     for (const w of sim.workers) out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: w.equip === 'rider' ? 9 : 4.5, sh: 14 });
+    if (sim.drive) { const w = sim.drive.boss; out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: 9, sh: 14 }); }
     for (const e in NAV.park) if (!sim.equip[e] || (!sim.worker(sim.equip[e]).equip && !(e === 'rider' && sim.worker(sim.equip[e]).state === ST.COLLECT && sim.worker(sim.equip[e]).timer < FEEL.COLLECT_TIME * 0.5))) out.push({ kind: 'parked', e, x: NAV.park[e][0], y: NAV.park[e][1], sr: e === 'rider' ? 9 : 3, sh: 8 });
     for (const w of sim.workers) if (w.equip === 'mat') { const hx = w.heading[0], hy = w.heading[1]; out.push({ kind: 'mat', x: lerp(w.px, w.x, alpha) - hx * 7.5, y: lerp(w.py, w.y, alpha) - hy * 7.5 + 0.01, w, sr: 5, sh: 1 }); }
     if (sim.gameday) { for (const a of sim.gameday.actors) out.push({ kind: 'player', a, x: lerp(a.px, a.x, alpha), y: lerp(a.py, a.y, alpha), sr: 3.6, sh: 11 }); const b = sim.gameday.ball; if (b) out.push({ kind: 'ball', x: b.x, y: b.y, z: b.z }); }
@@ -410,7 +441,11 @@ export class Renderer {
 
   /** Clippings, dust and chalk follow the tools; birds go about their business. */
   _emit(dt, simDt) {
-    const sim = this.sim;
+    const sim = this.sim, dv = sim.drive;
+    if (dv && simDt > 0) { const w = dv.boss, hx = w.heading[0], hy = w.heading[1];
+      if (w.moving && Math.random() < dt * 4) this.puff(w.x - hx * 7, w.y - hy * 7, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9);
+      // the deck throws clippings out of the chute on its right, more when the grass is long
+      if (dv.blades && dv.v > 3) { const n = dt * (6 + 70 * dv.load); for (let k = 0; k < 3 && Math.random() < n - k; k++) { const side = 9 + Math.random() * 6; this.puff(w.x + hy * side - hx * 2, w.y - hx * side - hy * 2, 3, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 1, 4, 9 + dv.load * 10, 0.7 + dv.load * 0.5); } } }
     for (const w of sim.workers) {
       if (w.equip === 'rider' && w.moving && simDt > 0 && Math.random() < dt * 4) { const bx = w.x - w.heading[0] * 7, by = w.y - w.heading[1] * 7; this.puff(bx, by, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9); }
       if (w.state === ST.IDLE && w.pose === 'sip' && !w.path && Math.random() < dt * 2.2) this.puff(w.x + w.face * 5, w.y, 17, 'rgba(255,255,255,.7)', 1, 0.6, 7, 1.1);

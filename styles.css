@@ -49,6 +49,9 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .tab[aria-expanded="true"] { background: var(--navy); color: var(--cream); }
 .tab--speed { min-width: 48px; font-variant-numeric: tabular-nums; }
 .enamel--bar { height: var(--bar-h); min-height: 0; font-size: var(--t-s); padding: 0 var(--s2); flex: 1 1 0; min-width: 0; max-width: 220px; white-space: nowrap; }
+.tab[aria-pressed="true"] { background: var(--navy); color: var(--cream); }
+.readout { display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s3); text-transform: none; } .readout span { display: grid; justify-items: center; line-height: 1.05; }
+.readout small { font-size: 11px; letter-spacing: .1em; color: var(--muted); } .readout b { font-size: var(--t-m); font-variant-numeric: tabular-nums; min-width: 3ch; text-align: center; }
 .enamel--skip { z-index: 4; position: fixed; right: calc(var(--sar) + var(--s3)); bottom: calc(var(--sab) + var(--s3)); font-size: var(--t-m); }
 
 /* title */
@@ -131,6 +134,7 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .swatch--diamonds { background: conic-gradient(from 45deg, #86b85c 25%, #629c49 0 50%, #86b85c 0 75%, #629c49 0) 0 0/10px 10px; }
 .sheet .enamel { width: 100%; }
 .actions { display: flex; gap: var(--s2); margin-top: var(--s3); } .actions > * { flex: 1; padding: 0 var(--s3); font-size: var(--t-m); }
+.sub.center { text-align: center; margin-top: var(--s2); }
 .why { font-size: var(--t-s); color: var(--brick); margin-top: var(--s2); text-align: center; font-weight: 400; }
 .rows { display: grid; gap: var(--s2); }
 .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s3); width: 100%; min-height: 48px; padding: 6px var(--s3); text-align: left; background: var(--cream); border: 2px solid var(--navy); border-radius: var(--radius); box-shadow: 0 2px 0 var(--navy); }
@@ -161,7 +165,7 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 /* modes */
 body[data-mode="loading"] .top, body[data-mode="loading"] .bar, body[data-mode="loading"] .title, body[data-mode="title"] .top, body[data-mode="title"] .bar { display: none; }
 body:not([data-mode="title"]) .title { opacity: 0; visibility: hidden; pointer-events: none; } body:not([data-mode="title"]) .title > * { pointer-events: none; }
-body:not([data-mode="day"]) .today, body[data-mode="gameday"] .bar, body[data-mode="summary"] .bar, body[data-mode="summary"] #pause { display: none; }
+body:not([data-mode="day"]) .today, body[data-mode="gameday"] .bar, body[data-mode="summary"] .bar, body:not([data-mode="day"]) .drivebar, body[data-mode="summary"] #pause { display: none; }
 body[data-mode="gameday"] #chip-field { pointer-events: none; }
 
 /* landscape phones: the sheet docks to the right so the field stays in view */

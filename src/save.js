@@ -8,9 +8,21 @@ export function loadSave() {
   const ls = store(); if (!ls) return { data: null, error: null };
   let raw = null;
   try { raw = ls.getItem(SAVE_KEY); if (!raw) return { data: null, error: null };
-    const doc = JSON.parse(raw); if (!doc || typeof doc !== 'object' || doc.v !== SAVE_VERSION || !doc.game || !doc.game.field) throw new Error('unrecognised save');
-    return { data: doc.game, error: null };
+    const doc = migrate(JSON.parse(raw)); if (!doc) throw new Error('unrecognised save');
+    return { data: doc.game, error: null, migrated: doc.from !== SAVE_VERSION ? doc.from : null };
   } catch (err) { try { if (raw) ls.setItem(SAVE_KEY + '-unreadable', raw); ls.removeItem(SAVE_KEY); } catch { /* storage full or blocked */ } return { data: null, error: err }; }
+}
+/**
+ * Bring an older save up to this version, or return null if it is not a save at all. Every version step keeps
+ * everything the old one had. v1 → v2: the field's light/dark stripe bit becomes a blade lay (the surface reads the
+ * v1 field format itself and gives it the same look), and the onboarding steps were renumbered around driving.
+ */
+export function migrate(doc) {
+  if (!doc || typeof doc !== 'object' || !doc.game || typeof doc.game !== 'object' || !doc.game.field) return null;
+  const from = doc.v; let v = from, game = { ...doc.game };
+  if (v === 1) { const t = Number.isFinite(game.tutorial) ? game.tutorial : 0; game.tutorial = t >= 4 ? 5 : t === 3 ? 4 : t >= 1 ? 3 : 0; game.hand = []; v = 2; }
+  if (v !== SAVE_VERSION) return null;
+  return { v, from, at: doc.at, game };
 }
 export function writeSave(game) { const ls = store(); if (!ls) return false; try { ls.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, at: Date.now(), game })); return true; } catch { return false; } }
 export function clearSave() { const ls = store(); if (ls) try { ls.removeItem(SAVE_KEY); } catch { /* nothing to clear */ } }

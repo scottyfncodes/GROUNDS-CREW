@@ -21,7 +21,7 @@ export class GameDay {
     if (this.rng() < 0.45 && !this.plays.includes('homer')) this.plays[2] = 'homer';
     let on = 0, runs = 0; for (const p of this.plays) { if (p === 'single') { if (on >= 3) { runs++; on--; } on++; } else if (p === 'double') { runs += Math.max(0, on - 1); on = Math.min(on, 1) + 1; } else if (p === 'homer') { runs += on + 1; on = 0; } }
     // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
-    this.field = sim.refresh().field; this.card = sim.card; this.met = sim.cardMet(); this.fireworks = this.card.event === 'fireworks'; this.sparks = 0; this.stars = sim.blimpStars(); this.look = sim.outfieldLook(); this.blimp = 0;
+    this.field = sim.refresh().field; this.card = sim.card; this.met = sim.cardMet(); this.fireworks = this.card.event === 'fireworks'; this.sparks = 0; this.stars = sim.blimpStars(); this.look = sim.outfieldLook(); this.blimp = 0; this.hand = sim.handReport();
     const win = this.rng() < 0.3 + 0.45 * this.field; let home = runs + Math.floor(this.rng() * 3), away = Math.floor(this.rng() * 4);
     if (win && home <= away) home = away + 1 + Math.floor(this.rng() * 2); if (!win && away <= home) away = home + 1 + Math.floor(this.rng() * 2);
     this.final = { home, away };
@@ -45,7 +45,7 @@ export class GameDay {
 
     switch (this.phase) {
       case 'clearing': {
-        const clear = sim.workers.every((w) => w.state === 'IDLE' && !w.path);
+        const clear = sim.workers.every((w) => w.state === 'IDLE' && !w.path) && !sim.drive;
         if (this.pt > 0.8 && (clear || this.pt > 14)) { this.go('dusk'); sim.light = 'golden'; this.crowdTarget = 0.5; this.say('Gates are open.', 3); }
         break; }
       case 'dusk': if (this.pt > 4.5) { this.go('lights'); sim.light = 'night'; for (let i = 0; i < 4; i++) this.at(0.3 + i * 0.55, () => { this.lights = (i + 1) / 4; sim.emit('tower', { i }); if (i === 3) { this.board.on = true; this.cheer = 1; this.crowdTarget = 0.9; this.crowd = Math.max(this.crowd, 0.62); this.say('Lights on at Cloverfield Park.', 3.2); sim.emit('organ', {}); } }); } break;
@@ -105,6 +105,7 @@ export class GameDay {
     const rows = [{ label: 'Jobs done today', v: sim.earned }, { label: 'Gate', v: PAY.gate }];
     if (card.event === 'scout' && this.met) { craft *= 2; rows.push({ label: `Craftsmanship × 2 · the scout noticed`, v: craft }); } else rows.push({ label: `Craftsmanship · field ${Math.round(this.field * 100)}%`, v: craft });
     if (card.event && card.event !== 'scout') rows.push({ label: this.met ? cardLabel(card) : `${cardLabel(card)} · missed`, v: this.met ? card.bonus : 0 });
+    if (this.hand.bonus) rows.push({ label: `Cut by hand · lines ${Math.round(this.hand.trueness * 100)}% true`, v: this.hand.bonus });
     rows.push({ label: `From the blimp · ${'★'.repeat(this.stars)}${'☆'.repeat(3 - this.stars)}`, v: BLIMP[this.stars] });
     const charm = sim.charm(); if (charm) rows.push({ label: 'Park charm', v: charm });
     const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned; sim.bucks += paid;
