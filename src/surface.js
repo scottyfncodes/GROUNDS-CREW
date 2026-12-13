@@ -14,7 +14,7 @@ export function vnoise(x, y, s = 0) {
 }
 
 const C = {
-  light: hex(PAL.freshCut), dark: hex(PAL.cutDark), olive: hex(PAL.mutedOlive), shadow: hex(PAL.shadowGreen), dry: hex(PAL.dryGrass),
+  light: hex(PAL.freshCut), dark: hex(PAL.cutDark), olive: hex(PAL.mutedOlive), shadow: hex(PAL.shadowGreen), dry: hex(PAL.dryGrass), sun: hex(PAL.sunlit),
   clay: hex(PAL.terracotta), groom: hex(PAL.groomedEarth), deep: hex(PAL.richClay), scuff: hex(PAL.scuffDark), track: hex(PAL.dustyCinnamon), chalk: hex(PAL.chalkWhite),
 };
 
@@ -35,7 +35,7 @@ export const wy = (j) => BOUNDS.y1 - (j + 0.5) / RES;
 export class Surface {
   /** @param {(w:number,h:number)=>any} makeCanvas returns a canvas (DOM or a stub in tests) */
   constructor(makeCanvas) {
-    const N = GW * GH;
+    const N = GW * GH; this.parch = 0;
     this.rg = new Uint8Array(N); this.area = new Uint8Array(N);
     this.n = new Uint8Array(N); this.lf = new Uint8Array(N); this.mf = new Uint8Array(N); this.lip = new Int8Array(N); this.ring = new Uint8Array(N); this.chalkM = new Uint8Array(N);
     this.rough = new Uint8Array(N);   // grass: 0 fresh cut .. 255 shaggy
@@ -100,15 +100,16 @@ export class Surface {
   _box(xs, ys, pad = 1) { return [Math.max(0, gx(Math.min(...xs)) - pad), Math.max(0, gy(Math.max(...ys)) - pad), Math.min(GW - 1, gx(Math.max(...xs)) + pad), Math.min(GH - 1, gy(Math.min(...ys)) + pad)]; }
 
   /** The crew cuts one mower pass: texels of `areaId` inside lane k (width W, lane direction dir) between v0 and v1 along it. */
-  cutLane(areaId, dir, W, k, v0, v1, pass, serial = 1) {
+  cutLane(areaId, dir, W, k, v0, v1, pass, serial = 1, flip = false, only = false) {
     if (v1 < v0) { const t = v0; v0 = v1; v1 = t; }
     const dx = dir[0], dy = dir[1], px = -dy, py = dx, u0 = k * W, u1 = u0 + W, { area, rough } = this;
     // the crew mows by the book: alternate lanes lie light and dark whichever way the machine happened to go
-    const lane = pass === 4 || (k & 1) ? lightOf(dir) : darkOf(dir);
+    // (flipped to match your lanes when finishing an outfield you started; `only` leaves grass already cut today alone)
+    const lane = (pass === 4 || (k & 1) ? 1 : 0) ^ (flip ? 1 : 0) ? lightOf(dir) : darkOf(dir);
     const [i0, j0, i1, j1] = this._box([u0 * px + v0 * dx, u1 * px + v0 * dx, u0 * px + v1 * dx, u1 * px + v1 * dx], [u0 * py + v0 * dy, u1 * py + v0 * dy, u0 * py + v1 * dy, u1 * py + v1 * dy]);
     let cut = 0;
     for (let j = j0; j <= j1; j++) { const y = wy(j); for (let i = i0; i <= i1; i++) { const q = j * GW + i; if (area[q] !== areaId) continue; const x = wx(i), u = x * px + y * py, v = x * dx + y * dy;
-      if (u < u0 || u >= u1 || v < v0 || v > v1) continue; this._lay(q, lane[0], lane[1], LAY.CREW, serial); rough[q] = 0; this.dir[q] = 1; cut++; } }
+      if (u < u0 || u >= u1 || v < v0 || v > v1 || (only && rough[q] < 40 && this.stamp[q] !== serial)) continue; this._lay(q, lane[0], lane[1], LAY.CREW, serial); rough[q] = 0; this.dir[q] = 1; cut++; } }
     if (cut) this._mark(i0, j0, i1, j1);
     return cut;
   }
@@ -122,13 +123,13 @@ export class Surface {
     if (cut) this._mark(i0, j0, i1, j1); return cut;
   }
   /** Cut part of an arc lane: texels at distance [kW, (k+1)W) from home plate between angles a0 and a1 (radians from the centre-field line). */
-  cutArc(areaId, W, k, a0, a1, serial = 1) {
+  cutArc(areaId, W, k, a0, a1, serial = 1, flip = false, only = false) {
     if (a1 < a0) { const t = a0; a0 = a1; a1 = t; }
-    const r0 = k * W, r1 = r0 + W, { area, rough, dir } = this, xs = [], ys = [], sg = k & 1 ? 1 : -1;
+    const r0 = k * W, r1 = r0 + W, { area, rough, dir } = this, xs = [], ys = [], sg = (k & 1 ? 1 : -1) * (flip ? -1 : 1);
     for (const r of [r0, r1]) for (const a of [a0, a1, (a0 + a1) / 2]) { xs.push(Math.sin(a) * r); ys.push(Math.cos(a) * r); }
     const [i0, j0, i1, j1] = this._box(xs, ys, 2); let cut = 0;
     for (let j = j0; j <= j1; j++) { const y = wy(j); for (let i = i0; i <= i1; i++) { const q = j * GW + i; if (area[q] !== areaId) continue; const x = wx(i), r = Math.hypot(x, y);
-      if (r < r0 || r >= r1) continue; const a = Math.atan2(x, y); if (a < a0 || a > a1) continue; this._lay(q, sg * LX, sg * LY, LAY.CREW, serial); rough[q] = 0; dir[q] = 5; cut++; } }
+      if (r < r0 || r >= r1 || (only && rough[q] < 40 && this.stamp[q] !== serial)) continue; const a = Math.atan2(x, y); if (a < a0 || a > a1) continue; this._lay(q, sg * LX, sg * LY, LAY.CREW, serial); rough[q] = 0; dir[q] = 5; cut++; } }
     if (cut) this._mark(i0, j0, i1, j1); return cut;
   }
   /**
@@ -149,6 +150,21 @@ export class Surface {
     const [i0, j0, i1, j1] = this._box([x0, x1], [y0, y1], 2), { stamp, lx, ly } = this; let n = 0;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const q = j * GW + i; if (stamp[q] !== serial) continue; const m = Math.hypot(lx[q], ly[q]) || 1; lx[q] = Math.round(lx[q] / m * mag * 127); ly[q] = Math.round(ly[q] / m * mag * 127); n++; }
     if (n) this._mark(i0, j0, i1, j1); return n;
+  }
+  /** How long the grass is at a point (0 cut .. 255), and how light it lies (0 dark .. 1 light). Off the grass: 0 and 0.5. */
+  roughAt(x, y) { const i = gx(x), j = gy(y); if (i < 0 || j < 0 || i >= GW || j >= GH) return 0; const q = j * GW + i; return this.area[q] >= 1 && this.area[q] <= 3 ? this.rough[q] : 0; }
+  toneAt(x, y) { const i = gx(x), j = gy(y); if (i < 0 || j < 0 || i >= GW || j >= GH) return 0.5; const q = j * GW + i; return toneOf(this.lx[q], this.ly[q]); }
+  /** Of the grass cut in an area today, the share you cut. */
+  todayShare(areaId) { const { area, stamp } = this; let n = 0, h = 0; for (let q = 0; q < area.length; q += 3) if (area[q] === areaId && stamp[q]) { n++; if (stamp[q] >= HAND) h++; } return n ? h / n : 0; }
+  /**
+   * Whether your hand-cut lanes lie light and dark the other way round from the crew's book (lane k light when k is odd),
+   * so a groundskeeper finishing them can match. `dir` is the lanes' direction; null means fan arcs round home plate.
+   */
+  handFlip(areaId, dir, W) {
+    const { area, stamp, lx, ly } = this; let same = 0, other = 0;
+    for (let q = 0; q < area.length; q += 7) { if (area[q] !== areaId || stamp[q] < HAND || Math.hypot(lx[q], ly[q]) < 30) continue; const x = wx(q % GW), y = wy((q / GW) | 0);
+      const u = dir ? x * -dir[1] + y * dir[0] : Math.hypot(x, y), k = Math.floor(u / W), light = toneOf(lx[q], ly[q]) > 0.5; if (((k & 1) === 1) === light) same++; else other++; }
+    return other > same;
   }
   /** Share of an area's grass last cut by the player today. */
   handShare(areaId) { const { area, stamp } = this; let n = 0, h = 0; for (let q = 0; q < area.length; q += 3) if (area[q] === areaId) { n++; if (stamp[q] >= HAND) h++; } return n ? h / n : 0; }
@@ -201,14 +217,32 @@ export class Surface {
     this._spots(seed, 1); this._mark(0, 0, GW - 1, GH - 1);
   }
   /** The morning after a game: growth everywhere, wear where people stood and ran, faded chalk. Never a reset. */
-  wear(seed, day, rain = false) {
+  wear(seed, day, rain = false, growth = 1) {
     const { area, rough, scuff, chalk, chalkM, mf, lx, ly } = this, s = seed + day * 101; this.stamp.fill(0);
     for (let j = 0; j < GH; j++) { const y = wy(j); for (let i = 0; i < GW; i++) { const q = j * GW + i, a = area[q];
       if (chalkM[q]) { const x = wx(i); chalk[q] = chalk[q] * (Math.hypot(x, y) < 22 ? 0.12 : 0.28 + 0.3 * vnoise(x / 20, y / 20, s)); }
       if (!a) continue; const x = wx(i);
-      if (a <= 3) { rough[q] = Math.min(255, rough[q] + 58 + vnoise(x / 30, y / 30, s) * 46); lx[q] = Math.round(lx[q] * LAY.NIGHT_FADE); ly[q] = Math.round(ly[q] * LAY.NIGHT_FADE); }
+      if (a <= 3) { rough[q] = Math.min(255, rough[q] + (58 + vnoise(x / 30, y / 30, s) * 46) * growth); lx[q] = Math.round(lx[q] * LAY.NIGHT_FADE); ly[q] = Math.round(ly[q] * LAY.NIGHT_FADE); }
       else { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? 90 : 0; scuff[q] = Math.min(255, scuff[q] + 105 + mf[q] * 0.3 + vnoise(x / 9, y / 9, s) * 60 + lane + (rain ? 80 : 0)); } } }
-    this._spots(s, 0.8); this._mark(0, 0, GW - 1, GH - 1);
+    this._spots(s, 0.8); if (growth < 1) this._patches(s, 1); this._mark(0, 0, GW - 1, GH - 1);
+  }
+  /**
+   * Worn patches in the outfield where the fielders stand and the gaps they run to, big enough to want a mower:
+   * a cool night's only real work (and a doubleheader's first game leaves smaller ones). `k` scales their size.
+   */
+  _patches(seed, k) {
+    const { area, rough } = this, pts = [FIELDERS.LF, FIELDERS.CF, FIELDERS.RF, [-82, 300], [82, 300]];
+    pts.forEach((p, n) => { const cx = p[0] + (hash2(n, 5, seed) - 0.5) * 24, cy = p[1] + (hash2(n, 6, seed) - 0.5) * 24, R = (21 + hash2(n, 7, seed) * 10) * k, Rt = Math.ceil(R * RES), ci = gx(cx), cj = gy(cy);
+      for (let dj = -Rt; dj <= Rt; dj++) for (let di = -Rt; di <= Rt; di++) { const i = ci + di, j = cj + dj; if (i < 0 || j < 0 || i >= GW || j >= GH) continue; const q = j * GW + i; if (area[q] !== AREAS.outfield.id) continue;
+        const d = Math.hypot(di, dj) / Rt + (vnoise(i / 14, j / 14, seed + n) - 0.5) * 0.35; if (d < 1) rough[q] = Math.max(rough[q], Math.min(255, (1 - d * d * d) * 230)); } });
+  }
+  /** A game's worth of wear in an afternoon (a doubleheader): the fielders' patches, cleat marks on the dirt, chalk scuffed at the plate. */
+  gameWear(seed, day) {
+    const { area, scuff, chalk, chalkM, mf } = this, s = seed + day * 131 + 7;
+    for (let j = 0; j < GH; j++) { const y = wy(j); for (let i = 0; i < GW; i++) { const q = j * GW + i, a = area[q], x = wx(i);
+      if (chalkM[q] && Math.hypot(x, y) < 30) chalk[q] *= 0.35;
+      if (a >= 4) { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? 70 : 0; scuff[q] = Math.min(255, scuff[q] + 30 + mf[q] * 0.1 + vnoise(x / 9, y / 9, s) * 40 + lane); } } }
+    this._spots(s, 1.1); this._patches(s, 0.75); this._mark(0, 0, GW - 1, GH - 1);
   }
   _spots(seed, k) {                                                       // worn patches where fielders stand
     const pts = Object.values(FIELDERS).concat([[-BASE + 6, BASE + 8], [BASE - 6, BASE + 8]]), { area, rough } = this;
@@ -232,8 +266,16 @@ export class Surface {
       const q = j * GW + i, r = rg[q], o = q * 4; if (!r) { D[o + 3] = 0; continue; }
       const nn = n[q] / 255 - 0.5, l = lf[q] / 255 - 0.5, m = mf[q] / 255; let R, G, B;
       if (r <= RG.FOUL) {
-        // cut grass is one of two greens, blended by which way the blades lie (a rolled stripe reaches a little past both)
-        const ro = rough[q] / 255, tn = Math.max(-0.2, Math.min(1.2, toneOf(lx[q], ly[q]))), cut = [C.dark[0] + (C.light[0] - C.dark[0]) * tn, C.dark[1] + (C.light[1] - C.dark[1]) * tn, C.dark[2] + (C.light[2] - C.dark[2]) * tn], w = Math.min(1, ro * 1.3);              // how long it is, as you see it: linear, so 30% grown looks 30% grown
+        // cut grass is one of two greens, blended by which way the blades lie. A rolled stripe (laid full strength, as only a
+        // true hand-cut stripe is) reaches past both: on into sunlit green on its light side, toward shadow green on its dark
+        const ro = rough[q] / 255, lm = lx[q] * lx[q] + ly[q] * ly[q], rolled = lm > 14400, t0 = toneOf(lx[q], ly[q]), tn = rolled ? 0.5 + (t0 - 0.5) * LAY.ROLL_POP : Math.max(0, Math.min(1, t0));
+        let cut;
+        if (tn > 1) { const k = Math.min(LAY.ROLL_HI, (tn - 1) * 1.6); cut = [C.light[0] + (C.sun[0] - C.light[0]) * k, C.light[1] + (C.sun[1] - C.light[1]) * k, C.light[2] + (C.sun[2] - C.light[2]) * k]; }
+        else if (tn < 0) { const k = Math.min(LAY.ROLL_LO, -tn * 0.8); cut = [C.dark[0] + (C.shadow[0] - C.dark[0]) * k, C.dark[1] + (C.shadow[1] - C.dark[1]) * k, C.dark[2] + (C.shadow[2] - C.dark[2]) * k]; }
+        else cut = [C.dark[0] + (C.light[0] - C.dark[0]) * tn, C.dark[1] + (C.light[1] - C.dark[1]) * tn, C.dark[2] + (C.light[2] - C.dark[2]) * tn];
+        // a heat wave with no water: the grass browns toward dry
+        if (this.parch) { const k = this.parch * (0.5 - 0.25 * ro); cut[0] += (C.dry[0] - cut[0]) * k; cut[1] += (C.dry[1] - cut[1]) * k; cut[2] += (C.dry[2] - cut[2]) * k; }
+        const w = Math.min(1, ro * 1.3);              // how long it is, as you see it: linear, so 30% grown looks 30% grown
         const dry = ro > 0.86 ? (ro - 0.86) * 3 : 0, b = bf[q] / 255 - 0.5, deep = 0.5 - l * 1.2 + b * 0.5;
         // long grass: a lush, clumpy green that deepens in the hollows; dries a little only when it is very long
         const sr = C.olive[0] + (C.shadow[0] - C.olive[0]) * deep + (C.dry[0] - C.olive[0]) * dry, sg = C.olive[1] + (C.shadow[1] - C.olive[1]) * deep + (C.dry[1] - C.olive[1]) * dry, sb = C.olive[2] + (C.shadow[2] - C.olive[2]) * deep + (C.dry[2] - C.olive[2]) * dry;
@@ -244,7 +286,7 @@ export class Surface {
         if (ax && w < 0.95) { const x = wx(i), y = wy(j); let u, v;
           if (ax === 5) { u = Math.hypot(x, y); v = Math.atan2(x, y) * u; }
           else { let ex = lx[q], ey = ly[q]; const m = Math.hypot(ex, ey) || 1; ex /= m; ey /= m; if (ey < 0 || (ey === 0 && ex < 0)) { ex = -ex; ey = -ey; } if (m < 2) { ex = 0; ey = 1; } u = x * ey - y * ex; v = x * ex + y * ey; }
-          const ui = Math.floor(u * 1.35); streak = (hash2(ui, Math.floor(v / 9 + hash2(ui, 3, 4) * 3), 9) - 0.5) * 15 + (hash2(ui, 7, 2) - 0.5) * 7; }
+          const ui = Math.floor(u * 1.35); streak = ((hash2(ui, Math.floor(v / 9 + hash2(ui, 3, 4) * 3), 9) - 0.5) * 15 + (hash2(ui, 7, 2) - 0.5) * 7) * (rolled ? 0.55 : 1); }
         const tuft = w * (b * 40 + (m - 0.5) * 22 + nn * 5) + (1 - w) * (streak + nn * 4 + l * 9);
         R += tuft; G += tuft; B += tuft * 0.55;
         // the cut edge: long grass leans over fresh cut and shades it; its own tips catch the light

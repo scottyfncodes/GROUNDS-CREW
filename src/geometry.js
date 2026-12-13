@@ -68,7 +68,7 @@ export const GATE_T = 205;                    // where on the third-base wall th
 export const NAV = {
   door: [-219, 99], gateOut: [-185, 106], gateIn: [-165, 125],
   idle: [[-199, 74], [-183, 68], [-214, 62]],
-  park: { rider: [-256, 90], push: [-243, 76], mat: [-196, 100], rake: [-199, 107], chalker: [-228, 88] },
+  park: { rider: [-256, 90], push: [-243, 76], mat: [-196, 100], rake: [-199, 107], chalker: [-228, 88], hose: [-213, 80] },
 };
 
 // Fielding positions for the evening game.

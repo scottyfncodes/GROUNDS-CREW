@@ -2,22 +2,24 @@
 // two teams take the field you prepared and play a few scripted moments. Not a baseball engine: a vignette.
 
 import { FIELDERS, DUGOUT, FIRST, SECOND, THIRD, HOME, MOUND, dist } from './geometry.js';
-import { PAY, SEASON_GAMES, BLIMP } from './config.js';
+import { PAY, SEASON_GAMES, BLIMP, DAY } from './config.js';
 import { mulberry } from './rng.js';
 
 const BASES = [HOME, FIRST, SECOND, THIRD];
-const cardLabel = (c) => ({ art: 'Drawn for the blimp', pattern: 'Special request', rain: 'Dry infield', kids: "Kids' Day lines", fireworks: 'Fireworks Night crowd', rivalry: 'Rivalry crowd' }[c.event] || 'Tonight');
+const cardLabel = (c) => ({ art: 'Drawn for the blimp', pattern: 'Special request', rain: 'Dry infield', kids: "Kids' Day lines", fireworks: 'Fireworks Night crowd', rivalry: 'Rivalry infield', daygame: 'Day game grass', heat: 'Watered in the heat', tv: 'Hand-cut for TV', slow: 'Slow infield', double: 'Held up for two games', photo: 'Team photo at 2', inspector: 'Inspector signed off', band: 'Ready for the band', early: 'Early gates, ready', ace: 'Fresh mound for the ace' }[c.event] || 'Tonight');
 const PLAYS = ['single', 'fly', 'homer', 'grounder', 'strikeout', 'double'];
 
 export class GameDay {
   constructor(sim) {
-    this.sim = sim; this.rng = mulberry(sim.seed * 31 + sim.day * 977);
+    this.sim = sim; this.part = sim.card.event === 'double' ? (sim.dh ? 2 : 1) : 0; this.rng = mulberry(sim.seed * 31 + sim.day * 977 + this.part * 61);
+    // a day game (and a doubleheader's first) is played in the afternoon sun: no tower lights
+    this.daylight = sim.card.dayGame && this.part !== 2; this.opp = this.part === 1 ? sim.card.guest : sim.card.opp;
     this.phase = 'clearing'; this.t = 0; this.pt = 0; this.lights = 0; this.crowd = 0; this.crowdTarget = 0; this.cheer = 0;
     this.board = { on: false, home: 0, away: 0, hits: 0, inning: 1 }; this.caption = ''; this.captionT = 0;
     this.actors = []; this.ball = null; this.runners = []; this.queue = []; this.playI = 0; this.done = false;
     // the evening is decided up front, so skipping it pays the same as watching it
     const pool = PLAYS.slice(), pick = () => pool.splice(Math.floor(this.rng() * pool.length), 1)[0];
-    this.plays = [pick(), pick(), pick()]; if (!this.plays.some((p) => p === 'single' || p === 'double' || p === 'homer')) this.plays[1] = 'single';
+    this.plays = [pick(), pick(), pick()]; if (this.part === 1) this.plays.length = 2; if (!this.plays.some((p) => p === 'single' || p === 'double' || p === 'homer')) this.plays[1] = 'single';
     if (this.rng() < 0.45 && !this.plays.includes('homer')) this.plays[2] = 'homer';
     let on = 0, runs = 0; for (const p of this.plays) { if (p === 'single') { if (on >= 3) { runs++; on--; } on++; } else if (p === 'double') { runs += Math.max(0, on - 1); on = Math.min(on, 1) + 1; } else if (p === 'homer') { runs += on + 1; on = 0; } }
     // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
@@ -46,9 +48,10 @@ export class GameDay {
     switch (this.phase) {
       case 'clearing': {
         const clear = sim.workers.every((w) => w.state === 'IDLE' && !w.path) && !sim.drive;
-        if (this.pt > 0.8 && (clear || this.pt > 14)) { this.go('dusk'); sim.light = 'golden'; this.crowdTarget = 0.5; this.say('Gates are open.', 3); }
+        if (this.pt > 0.8 && (clear || this.pt > 14)) { this.go('dusk'); sim.light = this.daylight ? 'afternoon' : 'golden'; this.crowdTarget = 0.5; this.say(this.part === 2 ? 'Gates open for game two.' : 'Gates are open.', 3); }
         break; }
-      case 'dusk': if (this.pt > 4.5) { this.go('lights'); sim.light = 'night'; for (let i = 0; i < 4; i++) this.at(0.3 + i * 0.55, () => { this.lights = (i + 1) / 4; sim.emit('tower', { i }); if (i === 3) { this.board.on = true; this.cheer = 1; this.crowdTarget = 0.9; this.crowd = Math.max(this.crowd, 0.62); this.say('Lights on at Cloverfield Park.', 3.2); sim.emit('organ', {}); } }); } break;
+      case 'dusk': if (this.pt > 4.5 && this.daylight) { this.go('lights'); this.board.on = true; this.cheer = 1; this.crowdTarget = 0.9; this.crowd = Math.max(this.crowd, 0.62); this.say('Play ball at Cloverfield Park.', 3.2); sim.emit('organ', {}); }
+        else if (this.pt > 4.5) { this.go('lights'); sim.light = 'night'; for (let i = 0; i < 4; i++) this.at(0.3 + i * 0.55, () => { this.lights = (i + 1) / 4; sim.emit('tower', { i }); if (i === 3) { this.board.on = true; this.cheer = 1; this.crowdTarget = 0.9; this.crowd = Math.max(this.crowd, 0.62); this.say('Lights on at Cloverfield Park.', 3.2); sim.emit('organ', {}); } }); } break;
       case 'lights': if (this.pt > 5.4) { this.go('blimp'); sim.emit('blimp', { stars: this.stars, look: this.look }); } break;
       case 'blimp': this.blimp = Math.min(1, this.pt / 0.6); if (this.pt > 2.2 && !this.oohed) { this.oohed = true; this.cheer = 0.35 + this.stars * 0.22; sim.emit('ooh', { stars: this.stars }); } if (this.pt > 6.2) { this.blimp = 0; this.go('players'); this.takeField(); } break;
       case 'players': if (this.pt > 5.2) { this.go('plays'); this.nextPlay(); } break;
@@ -77,7 +80,7 @@ export class GameDay {
 
   nextPlay() {
     if (this.playI >= this.plays.length) { this.go('final'); this.board.home = this.final.home; this.board.away = this.final.away; this.board.inning = 9;
-      this.say(this.final.home > this.final.away ? `Clovers win, ${this.final.home}–${this.final.away}.` : `The ${this.card.opp.short} take it, ${this.final.away}–${this.final.home}.`, 3.4); this.cheer = 1; this.sim.emit('final', { win: this.final.home > this.final.away }); return; }
+      this.say(this.final.home > this.final.away ? `Clovers win, ${this.final.home}–${this.final.away}.` : `The ${this.opp.short} take it, ${this.final.away}–${this.final.home}.`, 3.4); this.cheer = 1; this.sim.emit('final', { win: this.final.home > this.final.away }); return; }
     const kind = this.plays[this.playI++], bat = this.batter(), P = this.who('P'), f = (r) => this.who(r), back = (a, r) => this.at(1.2, () => this.send(a, FIELDERS[r], 30)), end = (t) => this.at(t, () => { this.pt = 0; this.queue.length = 0; this.nextPlay(); });
     this.pt = 0;
     this.at(1.9, () => { if (P) P.pose = 'throw'; this.throwBall(MOUND, [0, 1], 0.5, 1.5); this.sim.emit('pitch', {}); });
@@ -100,15 +103,21 @@ export class GameDay {
   /** The day summary: what the gate pays, a bonus for how good the field looked, tonight's card, the league. */
   finish() {
     if (this.done) return; this.done = true; const sim = this.sim, card = this.card;
+    // a doubleheader's first game: the exhibition's gate is paid, the score kept for the summary, then back to work
+    if (this.part === 1) { const pay = PAY.gate; sim.bucks += pay; this.phase = 'over'; this.caption = ''; sim.betweenGames({ home: this.final.home, away: this.final.away, win: this.final.home > this.final.away, end: sim.gate + 120, field: this.field, paid: pay }); return; }
     this.board.on = true; this.board.home = this.final.home; this.board.away = this.final.away; this.lights = 1; this.crowd = this.crowdTarget = 0.9; sim.light = 'night';
-    let craft = Math.round(this.field * PAY.craft / 5) * 5; const win = this.final.home > this.final.away; if (win) { sim.record.w++; sim.season.w++; } else { sim.record.l++; sim.season.l++; }
-    const rows = [{ label: 'Jobs done today', v: sim.earned }, { label: 'Gate', v: PAY.gate }];
-    if (card.event === 'scout' && this.met) { craft *= 2; rows.push({ label: `Craftsmanship × 2 · the scout noticed`, v: craft }); } else rows.push({ label: `Craftsmanship · field ${Math.round(this.field * 100)}%`, v: craft });
+    const parched = card.event === 'heat' && sim.watered < 1, cf = parched ? this.field * 0.85 : this.field;
+    let craft = Math.round(cf * PAY.craft / 5) * 5; const win = this.final.home > this.final.away; if (win) { sim.record.w++; sim.season.w++; } else { sim.record.l++; sim.season.l++; }
+    const dh = sim.dh, rows = [{ label: 'Jobs done today', v: sim.earned }];
+    if (dh) rows.push({ label: `Exhibition gate · ${dh.win ? 'won' : 'lost'} ${Math.max(dh.home, dh.away)}–${Math.min(dh.home, dh.away)} vs ${card.guest.short}`, v: dh.paid });
+    rows.push({ label: dh ? 'Gate, game two' : 'Gate', v: PAY.gate });
+    if (sim.earlyMin && sim.earlyPay()) rows.push({ label: `Gates open early · ${sim.earlyMin >= 60 ? Math.floor(sim.earlyMin / 60) + ' h ' : ''}${Math.round(sim.earlyMin % 60) ? Math.round(sim.earlyMin % 60) + ' min' : ''}`.trim(), v: sim.earlyPay() });
+    if (card.event === 'scout' && this.met) { craft *= 2; rows.push({ label: `Craftsmanship × 2 · the scout noticed`, v: craft }); } else rows.push({ label: `Craftsmanship · field ${Math.round(this.field * 100)}%${parched ? ', browned in the heat' : ''}`, v: craft });
     if (card.event && card.event !== 'scout') rows.push({ label: this.met ? cardLabel(card) : `${cardLabel(card)} · missed`, v: this.met ? card.bonus : 0 });
     if (this.hand.bonus) rows.push({ label: `Cut by hand · lines ${Math.round(this.hand.trueness * 100)}% true`, v: this.hand.bonus });
     rows.push({ label: `From the blimp · ${'★'.repeat(this.stars)}${'☆'.repeat(3 - this.stars)}`, v: BLIMP[this.stars] });
     const charm = sim.charm(); if (charm) rows.push({ label: 'Park charm', v: charm });
-    const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned; sim.bucks += paid;
+    const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned - (dh ? dh.paid : 0); sim.bucks += paid;
     const seasonOver = card.game === SEASON_GAMES, table = sim.standingsAfter(), place = table.findIndex((t) => t.us) + 1, pennant = seasonOver && place === 1;
     if (pennant) sim.banners.push(card.season);
     sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign };

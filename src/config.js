@@ -29,6 +29,7 @@ export const FEEL = {
   MAT_PRO_MULT: 1.6,           // Professional Drag Mat upgrade
   RAKE_SPEED: 9,
   CHALK_SPEED: 16,
+  HOSE_SPEED: 7,               // setting a sprinkler: a slow little circle at each head
   RIDER_WIDTH: 24,             // stripe width, ft
   PUSH_WIDTH: 12,
   MAT_RADIUS: 5, MAT_PRO_RADIUS: 6.5, MAT_STEP: 6.5,
@@ -40,7 +41,9 @@ export const FEEL = {
   DRIVE_MAX: 50,               // top speed, ft/s (the crew's mower runs at 46)
   DRIVE_ACCEL: 34, DRIVE_BRAKE: 70, DRIVE_COAST: 28,   // ft/s² speeding up, slowing for a turn or a stop, rolling to a stop
   DRIVE_TURN_R: 12,            // tightest turn, ft: half the deck, so a full-lock U-turn lands on the next lane
-  DRIVE_YAW_MAX: 2.4,          // rad/s: at speed the turn is wider than the tightest, so you slow for corners
+  DRIVE_YAW_MAX: 2.8,          // rad/s: at speed the turn is wider than the tightest; the tightest is taken at 2.8 × 12 = 34 ft/s
+  DRIVE_UTURN: 1.75,           // rad: on a lane guide, a finger this far behind the heading means "turn round onto the next lane"
+  DRIVE_EASE: 0.3,             // rad: steering further off than this eases the speed down toward what the tightest turn allows
   DRIVE_YAW_ACC: 9,            // rad/s²: how quickly the wheel comes round (the weight in the steering)
   DRIVE_STEER: 3.2,            // yaw rate per radian of heading error
   DRIVE_STEADY: 0.045,         // rad: finger wobble smaller than this is ignored, so a held line stays a line
@@ -50,6 +53,9 @@ export const FEEL = {
   DRIVE_SNAP: 0.16,            // rad: with the guide on, a finger this close to a guide line's direction means "along the line"
   DRIVE_THROTTLE_FT: 46,       // a finger this far ahead of the mower (in ground feet) is full throttle
   DRIVE_ZOOM: 1.7,             // ride-along camera, times the whole-park scale
+  STICK_BELOW: 104,            // px: steering under the mower, the stick's centre sits this far below it on the screen
+  STICK_PX: 60,                // px: a thumb this far from the centre is full throttle
+  STICK_DEAD: 9,               // px: closer than this to the centre, the mower rolls to a stop
   STRIPE_MIN: 60,              // ft: a straight run at least this long counts as a stripe
   STRIPE_TURN: 0.6,            // rad: turning further than this from where the run started ends the stripe
   STRIPE_ROLL: 0.75,           // a stripe scoring this or better is rolled in: deeper, crisper colour
@@ -60,15 +66,29 @@ export const FEEL = {
 export const LAY = {
   LIGHT_DIR: [0.387, 0.922],   // normalised; a little right of straight out to centre field
   CONTRAST: 0.69,              // tone = 0.5 + dot(lay, light) * CONTRAST, where |lay| is the lay strength
-  CREW: 0.66,                  // how hard a pass lays the blades
+  CREW: 0.78,                  // how hard a pass lays the blades
   ROLLED: 1.0,                 // a true hand-cut stripe, rolled in
+  ROLL_POP: 1.45,              // a rolled stripe's light and dark reach this much further from the middle...
+  ROLL_HI: 0.85, ROLL_LO: 0.42,// ...on into sunlit green on the light side and toward shadow green on the dark (the most of each)
   KEEP: 0.55,                  // how much of the previous pass shows through a crossing pass (a checkerboard)
   NIGHT_FADE: 0.85,            // overnight the lay relaxes a little
 };
 
+// The day runs on a clock, from the first coffee to the gates. Time shows in the light, not in a countdown.
+export const DAY = {
+  START: 8 * 60,               // 8:00 AM, in minutes after midnight
+  GATE: 18 * 60,               // the gates open at 6:00 PM unless tonight's card says otherwise
+  RATE: 3,                     // clock minutes per simulation second at 1×: a 6 PM day is 200 s
+  WARN: 60,                    // this long before the gates, someone says so
+  EARLY_STEP: 30, EARLY_PAY: 5, EARLY_MAX: 20,   // gates opened early on a ready field: 5 per half hour, up to 20
+  BETWEEN: 90,                 // a doubleheader: clock minutes from the first final to the second game's gates
+  TOUCHUP: 0.06,               // a cool night grows this share of the usual overnight growth: only the worn patches need a mower
+};
+
 export const BLIMP = [0, 0, 15, 30];   // bucks for one, two and three stars
 export const HAND_BONUS = 30;          // the most a hand-cut outfield adds at the gate, scaled by how true the lines are
-export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'drag:skin': 25, 'rake:mound': 10, 'chalk:lines': 20, gate: 30, craft: 70 };
+export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'drag:skin': 25, 'rake:mound': 10, 'chalk:lines': 20, 'water:grass': 15, gate: 30, craft: 70 };
+export const LIGHT_WORK = 0.4;          // a job with little to do (a touch-up) pays at least this share of the full rate
 
 export const UPGRADES = [
   { id: 'mower', kind: 'equipment', name: 'Better Mower', cost: 300, blurb: 'A green pro rider. Cuts half again as fast.' },
@@ -89,15 +109,29 @@ export const OPPONENTS = [
   { id: 'owls', name: 'Pine Hollow Owls', short: 'Owls', color: '#5a4a7a' },
   { id: 'foxes', name: 'Ashford Foxes', short: 'Foxes', color: '#c4602a' },
 ];
-/** The day's card: something about tonight that makes a choice matter. Bonuses are paid at the gate. */
+/**
+ * The day's card: something about tonight that makes a choice matter. Bonuses are paid at the gate. `gate` moves the
+ * gates (minutes after midnight); `hero` is the job worth doing with your own hands today: the full cut, a quick touch-up
+ * of the worn patches, or tracing a drawing.
+ */
 export const EVENTS = {
-  art: { name: 'Draw for the blimp', bonus: 40 },
-  pattern: { name: 'Special request', bonus: 40 },
+  art: { name: 'Draw for the blimp', bonus: 40, hero: 'trace' },
+  pattern: { name: 'Special request', bonus: 40, hero: 'full' },
   scout: { name: 'Scout in the stands', bonus: 0 },
   rain: { name: 'Rain overnight', bonus: 30 },
   kids: { name: "Kids' Day", bonus: 30 },
   fireworks: { name: 'Fireworks Night', bonus: 20 },
   rivalry: { name: 'Rivalry game', bonus: 40 },
+  daygame: { name: 'Day game', bonus: 25, gate: 13 * 60, hero: 'touchup', day: true },
+  heat: { name: 'Heat wave', bonus: 30, hero: 'full' },
+  tv: { name: 'On TV', bonus: 40, hero: 'full' },
+  slow: { name: 'Slow infield', bonus: 30 },
+  double: { name: 'Doubleheader', bonus: 30, gate: 13 * 60, hero: 'touchup', day: true },
+  photo: { name: 'Team photo', bonus: 30, hero: 'full', at: 14 * 60 },
+  inspector: { name: 'League inspector', bonus: 40 },
+  band: { name: 'Marching band', bonus: 30 },
+  early: { name: 'Early gates', bonus: 20, gate: 16 * 60 },
+  ace: { name: 'Ace on the mound', bonus: 20, at: 15 * 60 },
 };
 
 export const PATTERNS = [
@@ -108,8 +142,9 @@ export const PATTERNS = [
   { id: 'arcs', name: 'Fan Arcs', needs: 'patterns', only: 'outfield' },
   { id: 'design', name: 'Your design', needs: 'designs', only: 'outfield' },
   { id: 'freehand', name: 'Your own lines', hidden: true },   // what a hand-cut outfield is called when it follows no pattern
+  { id: 'ground', name: 'Laid for a drawing', hidden: true },  // the crew's half of a traced design: every lane mown out, light
 ];
 export const REQUESTABLE = ['classic', 'diagonal', 'checker'];
 
 export const SAVE_KEY = 'grounds-crew-save';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;

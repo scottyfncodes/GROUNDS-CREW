@@ -5,11 +5,11 @@
 import { PAL, FEEL } from './config.js';
 import { BOUNDS, RES, GW, GH, S2, BASE, FIRST, SECOND, THIRD, MOUND, WALL_H, SHED, NAV, GATE_T, fenceR, foulW, linePt, region, RG, AREAS, clamp, lerp } from './geometry.js';
 import { hash2, wx, wy, toneOf } from './surface.js';
-import { patternLay } from './routes.js';
+import { patternLay, SPRINKLERS } from './routes.js';
 import { maskOf, cellAt, PAINTABLE } from './design.js';
 import { GUIDE_AXES } from './drive.js';
 import { ST } from './sim.js';
-import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
+import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawHose, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
 
 const K = 0.8;                                          // ground foreshortening of the oblique view
 const LIGHTS = ['morning', 'afternoon', 'golden', 'night'];
@@ -43,7 +43,7 @@ export class Renderer {
   }
   reset() { this.userMoved = false; this.follow = null; this.to = { ...this.home }; }
   /** Tonight's visitors wear their own colours. */
-  _team(team) { if (team === 'home') return CHARS.home; const c = this.sim.card.opp.color; return this.teams[c] || (this.teams[c] = { ...CHARS.away, cap: c, stripe: c }); }
+  _team(team) { if (team === 'home') return CHARS.home; const c = this.sim.opponent().color; return this.teams[c] || (this.teams[c] = { ...CHARS.away, cap: c, stripe: c }); }
   /** Flower beds, once bought: by the gates, the scoreboard and the concessions stand. */
   beds() { if (this._beds) return this._beds; const mk = (x, y, w, d, seed) => { const f = []; for (let i = 0; i < w * d / 5; i++) f.push({ x: x + 1 + hash2(i, seed, 3) * (w - 2), y: y + 1 + hash2(i, seed, 5) * (d - 2), c: ['#d94f4f', '#f2c94c', '#f7f3e8', '#e48fb0', '#d94f4f'][Math.floor(hash2(i, seed, 7) * 5)] }); return { x, y, w, d, f }; };
     return (this._beds = [mk(-46, -150, 16, 5, 1), mk(30, -150, 16, 5, 2), mk(-50, 432, 22, 5, 3), mk(28, 432, 22, 5, 4), mk(146, -84, 36, 4, 5), mk(-276, 136, 30, 4, 6)]); }
@@ -76,6 +76,9 @@ export class Renderer {
   sy(y, z = 0) { return this.cyS - (y - this.cam.y) * this.cam.s * K - z * this.cam.s; }
   toWorld(px, py) { return [(px - this.vw / 2) / this.cam.s + this.cam.x, this.cam.y - (py - this.cyS) / (this.cam.s * K)]; }
   /** Screen box of a worker, for picking. */
+  /** Where the steering stick sits on screen: a thumb's width below the mower, kept clear of the bottom bar. */
+  stickCentre() { const m = this._mower || [this.sim.drive ? this.sim.drive.x : 0, this.sim.drive ? this.sim.drive.y : 0], x = this.sx(m[0]), y = this.sy(m[1]);
+    return [clamp(x, FEEL.STICK_PX + 8, this.vw - FEEL.STICK_PX - 8), Math.min(y + FEEL.STICK_BELOW, this.vh - this.insets.bottom - FEEL.STICK_PX * 0.6)]; }
   workerBox(w) { const u = FEEL.SPRITE_FT * this.cam.s, hgt = (heightOf(CHARS[w.id]) + (w.equip === 'rider' ? 5 : 0)) * u, x = this.sx(w.x), y = this.sy(w.y); return { x0: x - 8 * u, x1: x + 8 * u, y0: y - hgt, y1: y + 2 * u, cx: x, cy: y - hgt / 2 }; }
 
   // ---- static scenery ----------------------------------------------------------------------------------
@@ -178,13 +181,15 @@ export class Renderer {
     } else { this.hold = null; if (this.riding) { this.riding = false; this.driveOff = [0, 0]; if (!this.userMoved) this.to = { ...this.home }; } directing = this.direct(); }
     const rate = this.riding ? 0.09 : directing ? 0.03 : FEEL.CAMERA_EASE, e = this.reduced ? 1 : 1 - Math.pow(1 - rate, dt * 60), es = this.reduced ? 1 : 1 - Math.pow(1 - (directing ? 0.022 : rate), dt * 60);
     if (!locked) { c.x += (this.to.x - c.x) * e; c.y += (this.to.y - c.y) * e; c.s += (this.to.s - c.s) * es; }
-    for (const k of LIGHTS) { const tgt = sim.light === k ? 1 : 0, rate = dt / (this.reduced ? 0.4 : FEEL.LIGHT_SECONDS); this.L[k] = clamp(this.L[k] + clamp(tgt - this.L[k], -rate, rate), 0, 1); }
+    const mix = sim.mode === 'day' && !sim.gameday ? sim.sunMix() : null;
+    for (const k of LIGHTS) { const tgt = mix ? mix[k] : sim.light === k ? 1 : 0, rate = dt / (this.reduced ? 0.4 : FEEL.LIGHT_SECONDS); this.L[k] = clamp(this.L[k] + clamp(tgt - this.L[k], -rate, rate), 0, 1); }
     const Lsum = LIGHTS.reduce((n, k) => n + this.L[k], 0) || 1, L = {}; for (const k of LIGHTS) L[k] = this.L[k] / Lsum;
     this.flash = Math.max(0, this.flash - dt * 1.6);
     const gd = sim.gameday, lampsT = gd ? gd.lights : 0; this.lamps += (lampsT - this.lamps) * Math.min(1, dt * 12);
     const sv = [0, 0, 0]; for (const k of LIGHTS) for (let i = 0; i < 3; i++) sv[i] += SHADOW[k][i] * L[k];
     this.surface.flush();
 
+    if (dv && this.riding) { const b = dv.boss; this._mower = [lerp(b.px, b.x, alpha), lerp(b.py, b.y, alpha)]; } else this._mower = null;
     const s = c.s, u = FEEL.SPRITE_FT * s, X = (x) => this.vw / 2 + (x - c.x) * s, cy = this.cyS, Y = (y, z = 0) => cy - (y - c.y) * s * K - z * s;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); g.imageSmoothingEnabled = false;
     g.fillStyle = PAL.table; g.fillRect(0, 0, this.vw, this.vh);
@@ -250,6 +255,8 @@ export class Renderer {
       for (const [px, py, pr] of [[-30, 104, 7], [44, 92, 5], [-58, 70, 4], [8, 128, 6], [-6, -4, 4]]) { const rr = pr * (0.4 + 0.6 * sim.wet); g.fillStyle = `rgba(96,118,140,${0.55 * sim.wet})`; g.beginPath(); g.ellipse(X(px), Y(py), rr * s, rr * s * K * 0.8, 0, 0, 6.3); g.fill(); g.fillStyle = `rgba(230,240,250,${0.45 * sim.wet})`; g.beginPath(); g.ellipse(X(px - rr * 0.3), Y(py + rr * 0.2), rr * s * 0.35, rr * s * 0.12, 0, 0, 6.3); g.fill(); } }
     if (sim.upgrades.flowers) for (const b of this.beds()) { g.fillStyle = '#6b4a32'; g.fillRect(X(b.x), Y(b.y + b.d), b.w * s, b.d * s * K); for (const f of b.f) { g.fillStyle = f.c; g.fillRect(X(f.x) - 0.9 * s, Y(f.y) - 0.9 * s, 1.8 * s, 1.8 * s); } }
 
+    // the ground a running sprinkler has soaked: a darker green ring around the head
+    if (sim.mode === 'day' && sim.sprinklers.length) for (const i of sim.sprinklers) { const p = SPRINKLERS[i]; if (!p) continue; g.fillStyle = 'rgba(56,106,56,.2)'; g.beginPath(); g.ellipse(X(p[0]), Y(p[1]), 40 * s, 40 * s * K, 0, 0, 6.3); g.fill(); g.fillStyle = PAL.warmCharcoal; g.fillRect(X(p[0]) - s, Y(p[1]) - 2 * s, 2 * s, 2 * s); }
     // ground shadows
     g.fillStyle = `rgba(30,40,50,${sv[2]})`;
     for (const o of this.uprights) { if (o.kind === 'tree') shadowBlob(o.x, o.y, o.R * 1.7, o.R * 3.4); else if (o.kind === 'house') shadowBox(o.x, o.y, o.w, o.d, 20); else if (o.kind === 'shed') shadowBox(SHED.x, SHED.y, SHED.w, SHED.d, SHED.h + 4); else if (o.kind === 'stand') shadowBox(o.x, o.y, 32, 20, 16); else if (o.kind === 'tower') shadowBlob(o.x, o.y, 2, 60); else if (o.kind === 'board') shadowBox(BOARD.x, BOARD.y, BOARD.w, 4, 50); }
@@ -290,6 +297,7 @@ export class Renderer {
     if (this.fw.length) { g.globalCompositeOperation = 'lighter'; for (let i = this.fw.length - 1; i >= 0; i--) { const p = this.fw[i]; p.life -= dt; if (p.life <= 0) { this.fw.splice(i, 1); continue; } p.x += p.vx * dt; p.z += p.vz * dt; p.vz -= 18 * dt; p.vx *= 0.985; p.vz *= 0.985; g.globalAlpha = Math.min(1, p.life / 1.2); g.fillStyle = p.c; const ps = Math.max(1.5, 1.6 * s); g.fillRect(X(p.x) - ps / 2, Y(p.y, p.z) - ps / 2, ps, ps); } g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
 
     // readable things on top of the light
+    if (this.stickOn && this.stickOn()) this._stick(g, X, Y);
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
     for (let i = this.floats.length - 1; i >= 0; i--) { const f = this.floats[i], life = f.big ? 2.4 : 1.5; f.t += dt; if (f.t > life) { this.floats.splice(i, 1); continue; } g.font = `${f.big ? Math.max(20, 15 * s) : Math.max(12, 9 * s)}px "Alfa Slab One", serif`; g.globalAlpha = clamp((life - f.t) * 2, 0, 1); const pop = f.big ? 1 + Math.max(0, 0.25 - f.t) * 1.2 : 1, fx = f.big ? clamp(X(f.x), 96, this.vw - 96) : X(f.x), fy = Math.max(96, Y(f.y, f.z + f.t * (f.big ? 7 : 16))); g.lineWidth = f.big ? 5 * pop : 3; g.strokeStyle = PAL.fadedNavy; g.strokeText(f.text, fx, fy); g.fillStyle = PAL.brassYellow; g.fillText(f.text, fx, fy); } g.globalAlpha = 1;
     for (const w of sim.workers) { if (this.selected !== w.id && this.follow !== w.id) continue; const b = this.workerBox(w); g.strokeStyle = PAL.brassYellow; g.lineWidth = 2; g.beginPath(); g.ellipse(b.cx, this.sy(w.y), 9 * u * 0.9, 4 * u * 0.9, 0, 0, 6.3); g.stroke();
@@ -332,7 +340,7 @@ export class Renderer {
         g.fillStyle = '#1d3a2e'; g.fillRect(bx, by, bw, bh); g.strokeStyle = PAL.vintageCream; g.lineWidth = Math.max(1, 1.4 * s); g.strokeRect(bx + 1.5 * s, by + 1.5 * s, bw - 3 * s, bh - 3 * s);
         g.fillStyle = PAL.fadedNavy; g.fillRect(bx, by - 9 * s, bw, 9 * s); g.fillStyle = PAL.vintageCream; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${Math.max(5, 7 * s)}px "Alfa Slab One", serif`; g.fillText('CLOVERFIELD PARK', bx + bw / 2, by - 4.3 * s);
         g.fillStyle = on ? '#ffd98a' : 'rgba(241,230,207,.82)'; g.font = `600 ${Math.max(8, 17 * s)}px "Barlow Condensed", sans-serif`;
-        const hs = gd ? gd.board.home : 0, as = gd ? gd.board.away : 0; g.textAlign = 'left'; g.fillText('CLOVERS', bx + 9 * s, by + 14.5 * s); g.fillText(sim.card.opp.short.toUpperCase(), bx + 9 * s, by + 34 * s); g.textAlign = 'right'; g.fillText(String(hs), bx + bw - 10 * s, by + 14.5 * s); g.fillText(String(as), bx + bw - 10 * s, by + 34 * s);
+        const hs = gd ? gd.board.home : 0, as = gd ? gd.board.away : 0; g.textAlign = 'left'; g.fillText('CLOVERS', bx + 9 * s, by + 14.5 * s); g.fillText(sim.opponent().short.toUpperCase(), bx + 9 * s, by + 34 * s); g.textAlign = 'right'; g.fillText(String(hs), bx + bw - 10 * s, by + 14.5 * s); g.fillText(String(as), bx + bw - 10 * s, by + 34 * s);
         g.fillStyle = 'rgba(241,230,207,.35)'; g.fillRect(bx + 8 * s, by + 23.6 * s, bw - 16 * s, Math.max(1, 0.8 * s)); break; }
       case 'flag': { const x = X(o.x), top = Y(o.y, 56); g.fillStyle = PAL.warmCharcoal; g.fillRect(x - 0.6 * s, top, 1.2 * s, 56 * s); for (let i = 0; i < 5; i++) { const wv = this.reduced ? 0 : Math.sin(t * 3.4 - i * 0.9) * (0.5 + i * 0.35) * s; g.fillStyle = i < 2 ? PAL.brickRed : i < 4 ? PAL.vintageCream : PAL.brickRed; g.fillRect(x + (0.6 + i * 3.4) * s, top + wv + i * 0.3 * s, 3.5 * s, 9 * s - i * 0.6 * s); } break; }
       case 'tower': { const x = X(o.x), on = this.lamps >= (o.i + 1) / 4 - 0.01; g.fillStyle = PAL.warmCharcoal; g.fillRect(x - s, Y(o.y, 78), 2 * s, 78 * s); g.fillRect(x - 3 * s, Y(o.y, 3), 6 * s, 3 * s);
@@ -355,7 +363,7 @@ export class Renderer {
       case 'cat': { const c = this.cat; drawCat(g, X(o.x), Y(o.y, WALL_H), u * 0.85, { flip: c.dir < 0, sit: c.state === 'sit', moving: c.state === 'walk', step: c.step, tail: Math.sin(t * 2) > 0.6 ? 1 : 0 }); break; }
       case 'walker': { const f = o.f, fu = Math.max(1.6, u * 1.1), fx = X(o.x), fy = Y(o.y), b = (Math.floor(f.step / 2.5) & 1) * fu * 0.5; g.fillStyle = f.c; g.fillRect(fx - fu / 2, fy - fu * 2.2 - b, fu, fu * 1.5); g.fillStyle = f.skin; g.fillRect(fx - fu * 0.4, fy - fu * 3 - b, fu * 0.8, fu * 0.8); g.fillStyle = PAL.warmCharcoal; g.fillRect(fx - fu / 2, fy - fu * 0.7, fu * 0.4, fu * 0.7 - b); g.fillRect(fx + fu * 0.1, fy - fu * 0.7 + b, fu * 0.4, fu * 0.7 - b); break; }
       case 'cart': { const r = plotter(g, X(o.x), Y(o.y), u, false); r(-4, 2, 8, 2, PAL.weatheredWood); r(-4, 4, 1, 2, PAL.weatheredWood); r(3, 4, 1, 2, PAL.weatheredWood); r(-3, 0, 2, 2, PAL.warmCharcoal); r(1, 0, 2, 2, PAL.warmCharcoal); r(4, 3, 3, 1, '#6b4a32'); r(-2, 4, 3, 1, PAL.tree); break; }
-      case 'parked': { const x = X(o.x), y = Y(o.y); if (o.e === 'rider') drawRider(g, x, y, u, { view: 'side', pro: sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
+      case 'parked': { const x = X(o.x), y = Y(o.y); if (o.e === 'rider') drawRider(g, x, y, u, { view: 'side', pro: sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else if (o.e === 'hose') drawHose(g, x - 8 * u, y, u, {}); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
       case 'mat': { this._mat(g, X(o.x), Y(o.y), u, sim.upgrades.mat, Math.abs(o.w.heading[0]) > 0.5); g.strokeStyle = '#6b4a32'; g.lineWidth = Math.max(1, u * 0.5); g.beginPath(); g.moveTo(X(o.x), Y(o.y)); g.lineTo(X(o.x + o.w.heading[0] * 7.5) - o.w.face * 3 * u, Y(o.y + o.w.heading[1] * 7.5, 9)); g.stroke(); break; }
       case 'worker': this._worker(g, o, X, Y, u, t); break;
       case 'player': { const a = o.a, ch = this._team(a.team), pose = a.moving ? 'stand' : a.pose === 'swing' ? 'swing' : a.pose === 'throw' ? 'throw' : a.role === 'BAT' && Math.abs(a.x + 7) < 1 ? 'bat' : 'stand'; drawPerson(g, X(o.x), Y(o.y), u * 0.9, ch, pose, { flip: a.face < 0, moving: a.moving, step: a.step, t }); break; }
@@ -385,12 +393,25 @@ export class Renderer {
     let pose = cheer ? 'cheer' : w.pose;
     if (has === 'push') { drawPush(g, x, y, u, { flip, dist: w.step }); pose = cheer ? 'cheer' : 'push'; opt.view = 'side'; }
     else if (has === 'chalker') { drawChalker(g, x, y, u, { flip, dist: w.step }); pose = cheer ? 'cheer' : 'chalk'; opt.view = 'side'; }
+    else if (has === 'hose') { drawHose(g, x, y, u, { flip, dist: w.step }); pose = cheer ? 'cheer' : 'push'; opt.view = 'side'; }
     else if (has === 'mat') pose = cheer ? 'cheer' : 'drag';
     else if (has === 'rake') pose = cheer ? 'cheer' : working ? 'rake' : w.moving ? 'carry' : 'lean';
     else if (w.state === ST.COLLECT) pose = 'push';
     else if (w.moving) pose = 'walk';
     drawPerson(g, x, y, u, ch, pose, opt);
     if (w.say && w.say.t > 0) this._bubble(g, x, y - (heightOf(ch) + 3) * u - hop, w.say.text, w.say.t);
+  }
+
+  /** The steering stick under the mower: a chalk ring to put your thumb in, a knob where it is, a thread up to the mower. */
+  _stick(g, X, Y) {
+    const [cx, cy] = this.stickCentre(), R = FEEL.STICK_PX, f = this.finger, m = this._mower; g.save(); g.lineCap = 'round';
+    if (m) { g.strokeStyle = 'rgba(247,243,232,.28)'; g.lineWidth = 1.5; g.setLineDash([2, 5]); g.beginPath(); g.moveTo(cx, cy - R * 0.32); g.lineTo(X(m[0]), Y(m[1]) + 6); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = 'rgba(43,58,85,.16)'; g.beginPath(); g.arc(cx, cy, R * 0.62, 0, 6.3); g.fill();
+    g.strokeStyle = f ? 'rgba(247,243,232,.75)' : 'rgba(247,243,232,.45)'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, R * 0.62, 0, 6.3); g.stroke();
+    let kx = cx, ky = cy; if (f) { const dx = f[0] - cx, dy = f[1] - cy, d = Math.hypot(dx, dy), k = d > R * 0.62 ? R * 0.62 / d : 1; kx = cx + dx * k; ky = cy + dy * k; }
+    g.fillStyle = f ? PAL.chalkWhite : 'rgba(247,243,232,.6)'; g.beginPath(); g.arc(kx, ky, f ? 9 : 5, 0, 6.3); g.fill();
+    if (f) { g.strokeStyle = PAL.fadedNavy; g.lineWidth = 1.5; g.stroke(); }
+    g.restore();
   }
 
   /** A little speech board above a groundskeeper's head. */
@@ -454,6 +475,9 @@ export class Renderer {
       const ty = w.job.type, rate = dt * (ty === 'mow' ? 26 : ty === 'drag' ? 16 : ty === 'rake' ? 9 : 12); if (Math.random() > rate) continue; const hx = w.heading[0], hy = w.heading[1];
       if (ty === 'mow') { const side = w.equip === 'rider' ? 12 : 6; this.puff(w.x - hx * 6 + (Math.random() - 0.5) * side * Math.abs(hy) + hy * 0, w.y - hy * 6 + (Math.random() - 0.5) * side * Math.abs(hx), 2.5, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 2, 5, 10, 2.4); }
       else if (ty === 'chalk') this.puff(w.x + hx * 3, w.y + hy * 3, 1, '#ffffff', 1, 3, 5, 0.6); else this.puff(w.x - hx * (ty === 'drag' ? 9 : -6), w.y - hy * (ty === 'drag' ? 9 : -6), 1, '#e3bd94', 1, 6, 6, 0.8); }
+    // sprinkler heads, once set, throw a slow rotating arc of water over the outfield until the gates open
+    if (simDt > 0 && sim.mode === 'day' && sim.sprinklers.length && this.parts.length < 230) for (const i of sim.sprinklers) { const p = SPRINKLERS[i]; if (!p) continue; const a = this.t * 1.7 + i * 1.9, n = dt * (this.reduced ? 8 : 40);
+      for (let k = 0; k < 3 && Math.random() < n - k; k++) { const sp = 14 + Math.random() * 18, aa = a + (Math.random() - 0.5) * 0.3; this.parts.push({ x: p[0], y: p[1], z: 3, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, vz: 13 + Math.random() * 5, life: 1.1, max: 1.1, c: Math.random() < 0.6 ? PAL.skyBlue : PAL.chalkWhite, s: 1.25 }); } }
     for (const b of this.birds) { b.t -= dt;
       if (b.state === 'perch') { const scared = sim.workers.some((w) => w.moving && Math.hypot(w.x - b.x, w.y - b.y) < 34 && b.z < 4); if (b.t <= 0 || scared) { let n = Math.floor(Math.random() * this.perches.length); if (n === b.at || this.birds.some((o) => o !== b && o.at === n)) n = (n + 1) % this.perches.length; if (this.birds.some((o) => o !== b && o.at === n)) n = (n + 1) % this.perches.length; b.from = [b.x, b.y, b.z]; b.at = n; b.state = 'fly'; b.t = b.dur = 1.6 + Math.random(); b.flip = this.perches[n][0] < b.x; } }
       else { const p = this.perches[b.at], k = clamp(1 - b.t / b.dur, 0, 1), e = k * k * (3 - 2 * k); b.x = lerp(b.from[0], p[0], e); b.y = lerp(b.from[1], p[1], e); b.z = lerp(b.from[2], p[2], e) + Math.sin(k * Math.PI) * 28; if (k >= 1) { b.state = 'perch'; b.t = 5 + Math.random() * 11; } } }
