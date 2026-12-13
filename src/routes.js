@@ -90,17 +90,16 @@ export function patternLay(areaKey, pattern, W, design = null) {
  */
 export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null, need = null) {
   let segs = [];
-  const ground = pattern === 'ground', layAt = patternLay(areaKey, ground ? 'design' : pattern, W, ground ? () => false : design), long = need ? need.long : () => true, mark = (list, only = !!need) => list.map((sg) => ({ ...sg, flip: need ? need.flip : false, only }));
+  const layAt = patternLay(areaKey, pattern, W, design), long = need ? need.long : () => true, mark = (list, only = !!need) => list.map((sg) => ({ ...sg, flip: need ? need.flip : false, only }));
   if (areaKey === 'foul') {
     const L = lanePass((x, y) => x < 0 && areaAt(x, y) === 'foul', [-S2, S2], W, 1, from);
     const R = lanePass((x, y) => x >= 0 && areaAt(x, y) === 'foul', [S2, S2], W, 1, L.length ? L[L.length - 1].b : from);
     segs = L.concat(R);
-  } else if ((pattern === 'design' && design) || ground) {
-    // a solid ground for the design: every lane mown toward centre field (light), the mower driving back down with its blades up
-    // ('ground' stops there: you trace the drawing yourself)
-    const inArea = (x, y) => areaAt(x, y) === areaKey, base = mark(lanePass((x, y) => inArea(x, y) && long(x, y), [0, 1], W, 4, from).map((sg) => (sg.b[1] < sg.a[1] ? { ...sg, a: sg.b, b: sg.a } : sg)));
-    segs = ground ? base : base.concat(mark(designPass(need ? (x, y) => inArea(x, y) && need.untraced(x, y) : inArea, design, W, base.length ? base[base.length - 1].b : from), false));
-    const linked = link(segs).map((sg) => (sg.work ? sg : { ...sg, fast: true })); return { segs: linked, layAt };
+  } else if (pattern === 'design' && design) {
+    // the crew's design: a solid ground, every lane mown up and down and laid light, then back over the drawing's squares
+    // (finishing one you started, just those not traced yet) to lay them dark
+    const inArea = (x, y) => areaAt(x, y) === areaKey, base = mark(lanePass((x, y) => inArea(x, y) && long(x, y), [0, 1], W, 4, from));
+    segs = base.concat(mark(designPass(need ? (x, y) => inArea(x, y) && need.untraced(x, y) : inArea, design, W, base.length ? base[base.length - 1].b : from), false));
   } else if (pattern === 'arcs') {
     segs = mark(arcPass((x, y) => areaAt(x, y) === areaKey && long(x, y), W, from));
   } else {

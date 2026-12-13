@@ -19,7 +19,7 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
 canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4px; }
-@media (hover: hover) { .tab:hover, .icon:hover, .chip:is(button):hover, .opt:hover, .row:not([disabled]):hover, .today:hover { background: #fbf3e2; } .enamel:not([disabled]):hover { filter: brightness(1.12); } .x:hover svg { stroke: var(--brick); } .row:not([disabled]):hover { border-color: var(--navy-deep); } }
+@media (hover: hover) { .tab:hover, .icon:hover, .chip:is(button):hover, .opt:not([disabled]):hover, .row:not([disabled]):hover, .today:hover { background: #fbf3e2; } .enamel:not([disabled]):hover { filter: brightness(1.12); } .x:hover svg { stroke: var(--brick); } .row:not([disabled]):hover { border-color: var(--navy-deep); } }
 [hidden] { display: none !important; }
 
 /* sign boards */
@@ -78,6 +78,9 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .tonight b { font-weight: 600; } .tonight .ok { color: var(--green); font-weight: 600; } .tonight .no { color: var(--brick); font-weight: 600; }
 .tag { font-size: 11px; letter-spacing: .08em; background: var(--brass); color: var(--navy); border-radius: 4px; padding: 1px 4px; margin-left: 2px; }
 .opt[aria-pressed="true"] .tag { background: var(--cream); }
+.tag--low { background: none; box-shadow: inset 0 0 0 1px rgba(43, 58, 85, .45); }
+.weighs { display: block; margin-top: 2px; font-size: var(--t-xs); } .weighs b { font-weight: 600; }
+.today .night { font-size: var(--t-xs); font-style: italic; color: var(--brick); }
 .group { font-size: var(--t-xs); letter-spacing: .14em; color: var(--muted); margin: var(--s2) 0 var(--s1); text-transform: uppercase; }
 .table { font-size: var(--t-s); margin: 0 0 var(--s3); font-variant-numeric: tabular-nums; }
 .table div { display: grid; grid-template-columns: 1.5em 1fr auto; gap: var(--s2); padding: 1px 0; font-weight: 400; } .table div.us { font-weight: 600; color: var(--navy); }
@@ -125,6 +128,7 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .opt { flex: none; white-space: nowrap; }
 .opt { min-height: 44px; padding: 0 var(--s3); background: var(--cream); border: 2px solid var(--navy); border-radius: var(--radius); box-shadow: 0 2px 0 var(--navy); display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--t-s); }
 .opt[aria-pressed="true"], .opt[aria-selected="true"] { background: var(--navy); color: var(--cream); }
+.opt[disabled] { opacity: .62; cursor: default; box-shadow: none; }
 .swatch { width: 22px; height: 22px; border-radius: 4px; border: 2px solid var(--navy); flex: none; background: #86b85c; }
 .opt[aria-pressed="true"] .swatch { border-color: var(--cream); }
 .swatch--classic { background: repeating-linear-gradient(90deg, #86b85c 0 5px, #629c49 5px 10px); }
@@ -198,6 +202,8 @@ body[data-mode="gameday"] #chip-field { pointer-events: none; }
 .crewchip[data-free="1"] { border-color: var(--brick); } .crewchip[data-free="1"] span { color: var(--brick); font-weight: 600; }
 .crewchip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--navy)); }
 body:not([data-mode="day"]) .crewstrip { display: none; }
+/* while driving the prompt sits above the crew cards, not behind them */
+body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2) + 52px + var(--s2)); }
 /* tomorrow's card on the summary */
 .nextcard { margin: var(--s3) 0 0; padding: var(--s2) var(--s3); border: 2px dashed rgba(43, 58, 85, .35); border-radius: var(--radius); text-align: left; }
 .nextcard small { display: block; font-size: var(--t-xs); letter-spacing: .1em; color: var(--brick); font-weight: 600; } .nextcard b { font: 400 var(--t-m)/1.2 var(--display); } .nextcard p { font-size: var(--t-s); line-height: 1.3; margin-top: 2px; }
@@ -207,4 +213,4 @@ body:not([data-mode="day"]) .crewstrip { display: none; }
 .today em { grid-column: 1 / -1; font-style: normal; font-size: var(--t-xs); font-weight: 600; letter-spacing: .02em; color: var(--green); }
 .seg { display: inline-flex; gap: 6px; } .seg .opt { min-height: 40px; }
 /* a short landscape phone: the crew cards ride in the empty middle of the status row, clear of the field and the stick */
-@media (orientation: landscape) and (max-height: 520px) { .crewstrip { top: calc(var(--sat) + var(--s2)); bottom: auto; left: calc(var(--sal) + 236px); right: calc(var(--sar) + 128px); } .crewchip { min-height: 40px; padding: 3px 8px 5px; } }
+@media (orientation: landscape) and (max-height: 520px) { .crewstrip { top: calc(var(--sat) + var(--s2)); bottom: auto; left: calc(var(--sal) + 236px); right: calc(var(--sar) + 128px); } .crewchip { min-height: 40px; padding: 3px 8px 5px; } body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3)); } }

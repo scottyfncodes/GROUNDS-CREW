@@ -142,13 +142,14 @@ export class Renderer {
     const key = `p:${area}:${pattern}${dz ? ':' + this.sim.designV : ''}`; if (dz) for (const k in this.overlays) if (k.startsWith(`p:${area}:design:`) && k !== key) delete this.overlays[k];
     return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== id) continue; const v = lay(wx(i * 2), wy(j * 2)), t = clamp(toneOf(v[0] * 127, v[1] * 127), 0, 1), o = (j * w + i) * 4; D[o] = lerp(30, 215, t); D[o + 1] = lerp(70, 240, t); D[o + 2] = lerp(40, 160, t); D[o + 3] = lerp(80, 105, t); } });
   }
-  /** Faint chalk guide lines for driving: the lane edges of a pattern, or, tracing a design, the squares to drive home over. */
+  /** Faint chalk guide lines for driving: the lane edges of a pattern, or, tracing a design, the squares to drive over. */
   guideOverlay(guide, stage) {
     const S = this.surface, W = FEEL.RIDER_WIDTH, dz = guide === 'design', key = `g:${guide}:${stage || ''}${dz ? ':' + this.sim.designV : ''}`, design = this.sim.design;
     if (!this.overlays[key]) for (const k in this.overlays) if (k.startsWith('g:')) delete this.overlays[k];
     const dirs = dz ? GUIDE_AXES.classic : GUIDE_AXES[guide], line = (f) => f < 0.035 || f > 0.965, fr = (v) => ((v / W) % 1 + 1) % 1;
     return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== AREAS.outfield.id) continue; const x = wx(i * 2), y = wy(j * 2), o = (j * w + i) * 4;
-      if (dz && stage === 'trace') { const c = cellAt(x, y); if (c < 0 || !PAINTABLE[c] || !design[c]) continue; const e = cellAt(x + 2, y) !== c || cellAt(x - 2, y) !== c || cellAt(x, y + 2) !== c || cellAt(x, y - 2) !== c; D[o] = 247; D[o + 1] = 243; D[o + 2] = 232; D[o + 3] = e ? 200 : 46; continue; }
+      // a drawing's guide shows its squares over the lanes, and only its squares once the ground is laid
+      if (dz) { const c = cellAt(x, y); if (c >= 0 && PAINTABLE[c] && design[c]) { const e = cellAt(x + 2, y) !== c || cellAt(x - 2, y) !== c || cellAt(x, y + 2) !== c || cellAt(x, y - 2) !== c; D[o] = 247; D[o + 1] = 243; D[o + 2] = 232; D[o + 3] = e ? 200 : 46; continue; } if (stage === 'trace') continue; }
       let on = false;
       if (guide === 'arcs') { const r = Math.hypot(x, y); on = line(fr(r)) && (Math.floor(Math.atan2(x, y) * r / 7) & 1) === 0; }
       else for (const d of dirs || []) { const u = x * -d[1] + y * d[0], v = x * d[0] + y * d[1]; if (line(fr(u)) && (Math.floor(v / 7) & 1) === 0) { on = true; break; } }

@@ -27,6 +27,9 @@ export class GameDay {
     const win = this.rng() < 0.3 + 0.45 * this.field; let home = runs + Math.floor(this.rng() * 3), away = Math.floor(this.rng() * 4);
     if (win && home <= away) home = away + 1 + Math.floor(this.rng() * 2); if (!win && away <= home) away = home + 1 + Math.floor(this.rng() * 2);
     this.final = { home, away };
+    // what the game does to the field, decided with the rest of the evening: it shapes tomorrow morning's wear
+    const count = (...k) => this.plays.filter((p) => k.includes(p)).length;
+    this.night = { runs: home + away, hits: count('single', 'double', 'homer') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count('double', 'homer') + Math.floor(this.rng() * 3), ks: count('strikeout') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };
   }
 
   say(text, secs = 2.6) { this.caption = text; this.captionT = secs; this.sim.emit('caption', { text }); }
@@ -121,7 +124,7 @@ export class GameDay {
     const seasonOver = card.game === SEASON_GAMES, table = sim.standingsAfter(), place = table.findIndex((t) => t.us) + 1, pennant = seasonOver && place === 1;
     if (pennant) sim.banners.push(card.season);
     sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign };
-    sim.mode = 'summary'; this.phase = 'over'; this.caption = ''; sim.emit('summary', sim.summary);
+    sim.lastNight = this.night; sim.mode = 'summary'; this.phase = 'over'; this.caption = ''; sim.emit('summary', sim.summary);
   }
   skip() { this.finish(); }
 }

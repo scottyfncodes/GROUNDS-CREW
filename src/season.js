@@ -2,7 +2,7 @@
 // Everything here is a pure function of the seed and the day, so a skipped evening and a watched one agree,
 // and a reload gives the same schedule.
 
-import { OPPONENTS, EVENTS, SEASON_GAMES, REQUESTABLE, PATTERNS, DAY } from './config.js';
+import { OPPONENTS, EVENTS, SEASON_GAMES, REQUESTABLE, PATTERNS, DAY, FIELD, NIGHT } from './config.js';
 import { mulberry } from './rng.js';
 
 /** Season number and game number (1-based) for a day. */
@@ -35,12 +35,37 @@ function eventOf(seed, day) {
   return dealt(seed, n)[free.indexOf(game)];
 }
 
-/** Tonight's opponent and card. Day 1 has no card: the first evening is about learning the park. */
-export function tonight(seed, day) {
+/**
+ * Tonight's opponent and card. Day 1 has no card: the first evening is about learning the park. `request` is the cuts a
+ * special request may ask for (a checkerboard only once the park can cut one in a day). `weights` is what each part of the
+ * field counts for tonight, as a multiple of the usual: the card's double parts at FIELD.DOUBLE, its barely part at FIELD.LOW.
+ */
+export function tonight(seed, day, request = REQUESTABLE) {
   const { n, game } = seasonOf(day), opp = OPPONENTS[(day * 3 + n) % OPPONENTS.length], event = eventOf(seed, day), ev = event ? EVENTS[event] : {};
-  const pattern = event === 'pattern' ? REQUESTABLE[(mix(seed, day * 7) + day) % REQUESTABLE.length] : null;
+  const pattern = event === 'pattern' ? request[(mix(seed, day * 7) + day) % request.length] : null;
   const gate = ev.gate || DAY.GATE, guest = event === 'double' ? OPPONENTS[(day * 3 + n + 2) % OPPONENTS.length] : null;
-  return { day, season: n, game, opp, event, pattern, bonus: event ? ev.bonus : 0, gate, hero: ev.hero || null, dayGame: !!ev.day, at: ev.at || null, guest, text: cardText(opp, event, pattern, guest) };
+  const big = !!(pattern && (PATTERNS.find((p) => p.id === pattern) || {}).big);
+  const weights = {}; for (const k of ev.x2 || []) weights[k] = FIELD.DOUBLE; if (ev.low) weights[ev.low] = FIELD.LOW;
+  return { day, season: n, game, opp, event, pattern, bonus: event ? (big && ev.bigBonus) || ev.bonus : 0, gate, hero: (big && ev.bigHero) || ev.hero || null, dayGame: !!ev.day, at: ev.at || null, guest, text: cardText(opp, event, pattern, guest), x2: ev.x2 || [], low: ev.low || null, weights };
+}
+
+const fit = (c, x) => Math.min(c.hi, Math.max(c.lo, c.base + c.per * x));
+/**
+ * How hard last night was on each part of the field, from what happened in the game (`night`: runs, hits, extra-base hits,
+ * strikeouts, the margin) and the weather: factors on the overnight wear, and one line for the morning about the worst of it.
+ * No game yet (the first morning) is an ordinary night.
+ */
+export function nightWear(night, seed, day) {
+  const w = NIGHT.WEATHER, grow = w[0] + (w[1] - w[0]) * (mix(seed + 17, day * 13) % 1000) / 999;
+  if (!night) return { skin: 1, mound: 1, spots: 1, chalk: 1, blowout: false, grow, note: null };
+  const runners = night.hits + night.runs, f = { skin: fit(NIGHT.SKIN, runners), mound: fit(NIGHT.MOUND, night.ks), spots: fit(NIGHT.SPOTS, night.hits + night.xbh), chalk: fit(NIGHT.CHALK, runners), blowout: night.margin >= NIGHT.BLOWOUT, grow };
+  const n = night.runs, notes = [
+    [f.skin, `${n >= 10 ? 'A slugfest last night' : 'Runners all night'}: the base paths are torn up.`],
+    [f.mound, `${night.ks} strikeouts last night: the mound and the batter's boxes are dug out.`],
+    [f.spots + (f.blowout ? 0.4 : 0), f.blowout ? `Last night's blowout ran the outfielders ragged.` : 'The outfielders chased extra-base hits all night: their patches are worn.'],
+    [f.chalk, 'A quiet game last night: the chalk mostly held.'],
+  ];
+  const top = notes.reduce((a, b) => (b[0] > a[0] ? b : a)); f.note = top[0] >= 1.25 ? top[1] : null; return f;
 }
 
 /** A clock time: 2:40 PM, or with `short` and on the hour, 6 PM. */

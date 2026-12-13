@@ -22,13 +22,14 @@ export const FEEL = {
   WALK_SPEED: 34,              // ft/s on foot
   CARRY_SPEED: 30,             // on foot with hand equipment
   RIDER_SPEED: 46,             // riding mower, cutting or travelling
-  RIDER_PRO_MULT: 1.5,         // Better Mower upgrade
-  PUSH_SPEED: 13,              // walk-behind reel mower, ft/s of lane (hand tools are the slow, careful work)
+  RIDER_PRO_MULT: 1.5,         // Better Mower upgrade: the crew's cutting speed (yours is DRIVE_PRO)
+  PUSH_SPEED: 10.7,            // walk-behind reel mower, ft/s of lane (hand tools are the slow, careful work: two of the crew
+                               // can't finish all four of them on an ordinary day, so every card leaves something)
   TURN_SLOW: 0.55,             // speed factor on the short link between two passes
-  MAT_SPEED: 14,               // drag mat
+  MAT_SPEED: 11.5,             // drag mat
   MAT_PRO_MULT: 1.6,           // Professional Drag Mat upgrade
-  RAKE_SPEED: 4.5,
-  CHALK_SPEED: 9,
+  RAKE_SPEED: 3.7,
+  CHALK_SPEED: 7.4,
   HOSE_SPEED: 7,               // setting a sprinkler: a slow little circle at each head
   RIDER_WIDTH: 24,             // stripe width, ft
   PUSH_WIDTH: 12,
@@ -39,11 +40,13 @@ export const FEEL = {
   ZOOM_MAX: 4.5,
   // driving the riding mower yourself
   DRIVE_MAX: 50,               // top speed, ft/s (the crew's mower runs at 46)
+  DRIVE_PRO: 1.25,             // the Better Mower under you: top speed, pickup and brakes (less than the crew's gain: your lines stay true)
   DRIVE_ACCEL: 34, DRIVE_BRAKE: 70, DRIVE_COAST: 28,   // ft/s² speeding up, slowing for a turn or a stop, rolling to a stop
   DRIVE_TURN_R: 12,            // tightest turn, ft: half the deck, so a full-lock U-turn lands on the next lane
   DRIVE_YAW_MAX: 2.8,          // rad/s: at speed the turn is wider than the tightest; the tightest is taken at 2.8 × 12 = 34 ft/s
   DRIVE_UTURN: 1.75,           // rad: on a lane guide, a finger this far behind the heading means "turn round onto the next lane"
   DRIVE_EASE: 0.3,             // rad: steering further off than this eases the speed down toward what the tightest turn allows
+  DRIVE_UNSTICK: 0.6,          // s: a U-turn pinned against the wall this long lets go of the steering
   DRIVE_UTURN_BIAS: 0.25,     // a thumb swung past the next lane still means the next lane: two over needs it 1.75 lanes across
   DRIVE_YAW_ACC: 9,            // rad/s²: how quickly the wheel comes round (the weight in the steering)
   DRIVE_STEER: 3.2,            // yaw rate per radian of heading error
@@ -82,13 +85,14 @@ export const DAY = {
   RATE: 3,                     // clock minutes per simulation second at 1×: a 6 PM day is 200 s
   WARN: 60,                    // this long before the gates, someone says so
   EARLY_STEP: 30, EARLY_PAY: 5, EARLY_MAX: 20,   // gates opened early on a ready field: 5 per half hour, up to 20
-  BETWEEN: 90,                 // a doubleheader: clock minutes from the first final to the second game's gates
+  BETWEEN: 120,                // a doubleheader: clock minutes from the first final to the second game's gates (time for one touch-up)
   TOUCHUP: 0.03,               // a cool night grows this share of the usual overnight growth: only the worn patches need a mower
 };
 
 // What each part of the field counts for in the field score: its job in a game, not its square feet. Grass, dirt and lines
 // split the score 50/30/20; within them the infield grass and the mound count far more than their size.
-export const FIELD = { GRASS: 0.5, DIRT: 0.3, LINES: 0.2, outfield: 0.6, infield: 0.25, foul: 0.15, skin: 0.7, mound: 0.3 };
+export const FIELD = { GRASS: 0.5, DIRT: 0.3, LINES: 0.2, outfield: 0.6, infield: 0.25, foul: 0.15, skin: 0.7, mound: 0.3,
+  DOUBLE: 2, LOW: 0.25 };   // tonight's card can make a part count double, or barely (a quarter)
 
 // The night between games: what grows back, what gets scuffed, what fades. Out of 255 (0 is a finished surface).
 export const WEAR = {
@@ -96,6 +100,9 @@ export const WEAR = {
   SCUFF: 120, SCUFF_MF: 0.3, SCUFF_VAR: 60,     // dirt is scuffed this much, more where it was already rough, plus up to SCUFF_VAR
   SCUFF_LANE: 90, SCUFF_RAIN: 80,               // extra on the base paths, and extra after rain
   CHALK_KEEP: 0.2, CHALK_KEEP_VAR: 0.25, CHALK_KEEP_PLATE: 0.12,   // share of the chalk left by morning (least around the plate)
+  // a doubleheader's first game: the dirt takes a little (the crew rakes it between innings), the plate's chalk is scuffed,
+  // and the outfielders wear their spots and patches, which is what the touch-up between the games puts right
+  GAME: { SCUFF: 12, SCUFF_MF: 0.05, SCUFF_VAR: 20, LANE: 40, PLATE_CHALK: 0.5, SPOTS: 0, PATCHES: 1.5 },
 };
 
 // The morning estimate: does today's work fit before the gates?
@@ -113,7 +120,7 @@ export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'dra
 export const LIGHT_WORK = 0.4;          // a job with little to do (a touch-up) pays at least this share of the full rate
 
 export const UPGRADES = [
-  { id: 'mower', kind: 'equipment', name: 'Better Mower', cost: 300, blurb: 'A green pro rider. Cuts half again as fast.' },
+  { id: 'mower', kind: 'equipment', name: 'Better Mower', cost: 300, blurb: 'A green pro rider. Cuts half again as fast: a Checkerboard or Diamonds outfield fits in a day.' },
   { id: 'mat', kind: 'equipment', name: 'Pro Drag Mat', cost: 220, blurb: 'A wide steel mat. Faster, smoother infield.' },
   { id: 'patterns', kind: 'equipment', name: 'Pattern Book', cost: 180, blurb: 'Two new cuts: Diamonds, and Fan Arcs for the outfield.' },
   { id: 'crew3', kind: 'equipment', name: 'Hire Pearl', cost: 450, blurb: 'A third pair of hands, straw hat included.' },
@@ -136,37 +143,53 @@ export const OPPONENTS = [
  * gates (minutes after midnight); `hero` is the job worth doing with your own hands today: the full cut, a quick touch-up
  * of the worn patches, or tracing a drawing.
  */
+// `x2` are the parts of the field that count double tonight, `low` the one that barely counts (see FIELD).
 export const EVENTS = {
-  art: { name: 'Draw for the blimp', bonus: 40, hero: 'trace' },
-  pattern: { name: 'Special request', bonus: 40, hero: 'full' },
-  scout: { name: 'Scout in the stands', bonus: 0 },
-  rain: { name: 'Rain overnight', bonus: 30 },
-  kids: { name: "Kids' Day", bonus: 30 },
-  fireworks: { name: 'Fireworks Night', bonus: 20 },
-  rivalry: { name: 'Rivalry game', bonus: 40 },
-  daygame: { name: 'Day game', bonus: 25, gate: 13 * 60, hero: 'touchup', day: true },
-  heat: { name: 'Heat wave', bonus: 30, hero: 'full' },
-  tv: { name: 'On TV', bonus: 40, hero: 'full' },
-  slow: { name: 'Slow infield', bonus: 30 },
-  double: { name: 'Doubleheader', bonus: 30, gate: 13 * 60, hero: 'touchup', day: true },
-  photo: { name: 'Team photo', bonus: 30, hero: 'full', at: 14 * 60 },
-  inspector: { name: 'League inspector', bonus: 40 },
-  band: { name: 'Marching band', bonus: 30 },
-  early: { name: 'Early gates', bonus: 20, gate: 16 * 60 },
-  ace: { name: 'Ace on the mound', bonus: 20, at: 15 * 60 },
+  art: { name: 'Draw for the blimp', bonus: 40, hero: 'trace', x2: ['outfield'], low: 'lines' },
+  // a two-way cut (checkerboard, diamonds) keeps the crew on the rider most of the day, so the manager pays for the showpiece
+  pattern: { name: 'Special request', bonus: 40, bigBonus: 100, hero: 'full', bigHero: 'crew', x2: ['outfield'], low: 'mound' },
+  scout: { name: 'Scout in the stands', bonus: 0, x2: ['skin', 'infield'], low: 'foul' },
+  rain: { name: 'Rain overnight', bonus: 30, x2: ['skin'], low: 'lines' },
+  kids: { name: "Kids' Day", bonus: 30, x2: ['lines'], low: 'mound' },
+  fireworks: { name: 'Fireworks Night', bonus: 20, x2: ['outfield'], low: 'infield' },
+  rivalry: { name: 'Rivalry game', bonus: 40, x2: ['infield', 'skin'], low: 'mound' },
+  daygame: { name: 'Day game', bonus: 25, gate: 13 * 60, hero: 'touchup', day: true, x2: ['infield', 'foul'], low: 'lines' },
+  heat: { name: 'Heat wave', bonus: 30, hero: 'full', x2: ['outfield', 'infield'], low: 'lines' },
+  tv: { name: 'On TV', bonus: 40, hero: 'full', x2: ['outfield'], low: 'skin' },
+  slow: { name: 'Slow infield', bonus: 30, x2: ['skin'], low: 'infield' },
+  double: { name: 'Doubleheader', bonus: 30, gate: 13 * 60, hero: 'touchup', day: true, x2: ['outfield'], low: 'lines' },
+  photo: { name: 'Team photo', bonus: 30, hero: 'full', at: 14 * 60, x2: ['outfield'], low: 'skin' },
+  inspector: { name: 'League inspector', bonus: 40, x2: ['mound', 'lines'], low: 'foul' },
+  band: { name: 'Marching band', bonus: 30, x2: ['foul', 'lines'], low: 'mound' },
+  early: { name: 'Early gates', bonus: 20, gate: 16 * 60, x2: ['foul', 'lines'], low: 'mound' },
+  ace: { name: 'Ace on the mound', bonus: 20, at: 15 * 60, x2: ['mound'], low: 'lines' },
+};
+
+/**
+ * What last night's game did to the field. Every runner tears at the skin and the base paths and scuffs the chalk; every
+ * strikeout is a pitcher digging in at the mound and a batter at the plate; extra-base hits and a blowout send the
+ * outfielders chasing. Each factor scales that part of the overnight wear (1 is an ordinary night), clamped to [lo, hi].
+ */
+export const NIGHT = {
+  SKIN: { base: 0.22, per: 0.062, lo: 0.5, hi: 1.7 },     // × runners (hits + runs)
+  MOUND: { base: 0.38, per: 0.09, lo: 0.6, hi: 1.7 },      // × strikeouts
+  SPOTS: { base: 0.15, per: 0.09, lo: 0.5, hi: 1.8 },      // × (hits + extra-base hits): the fielders' worn patches
+  CHALK: { base: 1.63, per: -0.05, lo: 0.55, hi: 1.5 },    // × runners: the share of chalk that survives
+  BLOWOUT: 4,                                             // runs between the teams: the outfield wears into patches
+  WEATHER: [0.85, 1.2],                                  // a cool night to a warm one: how much the grass grows
 };
 
 export const PATTERNS = [
   { id: 'classic', name: 'Classic Stripes' },
   { id: 'diagonal', name: 'Diagonal Stripes' },
-  { id: 'checker', name: 'Checkerboard' },
-  { id: 'diamonds', name: 'Diamonds', needs: 'patterns' },
+  // `big`: two full cuts, crossing. On the outfield that fits in a day only once the Better Mower is in the shed
+  { id: 'checker', name: 'Checkerboard', big: true },
+  { id: 'diamonds', name: 'Diamonds', needs: 'patterns', big: true },
   { id: 'arcs', name: 'Fan Arcs', needs: 'patterns', only: 'outfield' },
   { id: 'design', name: 'Your design', needs: 'designs', only: 'outfield' },
   { id: 'freehand', name: 'Your own lines', hidden: true },   // what a hand-cut outfield is called when it follows no pattern
-  { id: 'ground', name: 'Laid for a drawing', hidden: true },  // the crew's half of a traced design: every lane mown out, light
 ];
 export const REQUESTABLE = ['classic', 'diagonal'];   // a special request only asks for a cut that fits in a day (a checkerboard is two full cuts)
 
 export const SAVE_KEY = 'grounds-crew-save';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;

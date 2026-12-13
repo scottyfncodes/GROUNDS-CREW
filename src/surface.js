@@ -135,14 +135,16 @@ export class Surface {
   /**
    * The player's mower: cut the strip under a deck of half-width `half` centred on (cx, cy), from a0 to a1 along the
    * heading (ux, uy). Blades lie the way it is travelling. `ok(q, x, y)` says whether the blades are down there.
-   * Returns how many texels were cut and how many of those were long grass (the sound of the blade working).
+   * Returns how many texels were cut and how many of those were long grass (the sound of the blade working). `lay`, when
+   * given, is the way the blades are laid instead, whichever way the mower goes: a direction, or one for each point (x, y)
+   * (a drawing's guide: its squares dark, toward home plate, and the ground round them light).
    */
-  cutStrip(cx, cy, ux, uy, a0, a1, half, mag, serial, ok) {
+  cutStrip(cx, cy, ux, uy, a0, a1, half, mag, serial, ok, lay = null) {
     const px = -uy, py = ux, { rough } = this, xs = [], ys = [];
     for (const a of [a0, a1]) for (const s of [-half, half]) { xs.push(cx + ux * a + px * s); ys.push(cy + uy * a + py * s); }
     const [i0, j0, i1, j1] = this._box(xs, ys); let cut = 0, fresh = 0;
     for (let j = j0; j <= j1; j++) { const y = wy(j); for (let i = i0; i <= i1; i++) { const q = j * GW + i, x = wx(i), rx = x - cx, ry = y - cy, a = rx * ux + ry * uy, s = rx * px + ry * py;
-      if (a < a0 || a > a1 || s < -half || s > half || !ok(q, x, y)) continue; if (rough[q] > 60) fresh++; this._lay(q, ux, uy, mag, serial); rough[q] = 0; this.dir[q] = 1; cut++; } }
+      if (a < a0 || a > a1 || s < -half || s > half || !ok(q, x, y)) continue; if (rough[q] > 60) fresh++; const L = typeof lay === 'function' ? lay(x, y) : lay; this._lay(q, L ? L[0] : ux, L ? L[1] : uy, mag, serial); rough[q] = 0; this.dir[q] = 1; cut++; } }
     if (cut) this._mark(i0, j0, i1, j1); return { cut, fresh };
   }
   /** Roll a finished stripe in: every texel the pass laid gets the deeper lay of a true stripe. */
@@ -198,15 +200,21 @@ export class Surface {
 
   // ---- condition ---------------------------------------------------------------------------------------
 
-  /** Condition 0..1 of every work area and of grass, dirt, lines and the whole field. Sampled every other texel. */
-  stats() {
+  /**
+   * Condition 0..1 of every work area and of grass, dirt, lines and the whole field. Sampled every other texel. `weights`
+   * (tonight's card) scales what a part counts for in the field score; grass, dirt and lines are always the plain mix.
+   */
+  stats(weights = null) {
     const sum = new Float64Array(8), cnt = new Float64Array(8), { area, rough, scuff, chalk, chalkM } = this;
     for (let j = 0; j < GH; j += 2) for (let i = (j >> 1) & 1; i < GW; i += 2) { const q = j * GW + i, a = area[q];
       if (chalkM[q]) { sum[6] += chalk[q]; cnt[6]++; }
       if (!a) continue; cnt[a]++; sum[a] += a <= 3 ? 255 - rough[q] : 255 - scuff[q]; }
     const c = (a) => (cnt[a] ? sum[a] / cnt[a] / 255 : 1), areas = {}; for (const k in AREAS) areas[k] = c(AREAS[k].id);
     const grass = FIELD.outfield * areas.outfield + FIELD.infield * areas.infield + FIELD.foul * areas.foul, dirt = FIELD.skin * areas.skin + FIELD.mound * areas.mound, lines = c(6);
-    return { areas, grass, dirt, lines, field: FIELD.GRASS * grass + FIELD.DIRT * dirt + FIELD.LINES * lines };
+    let field = FIELD.GRASS * grass + FIELD.DIRT * dirt + FIELD.LINES * lines;
+    if (weights) { let s = 0, n = 0; const part = (k, w, v) => { const m = w * (weights[k] ?? 1); s += m * v; n += m; };
+      for (const k of ['outfield', 'infield', 'foul']) part(k, FIELD.GRASS * FIELD[k], areas[k]); for (const k of ['skin', 'mound']) part(k, FIELD.DIRT * FIELD[k], areas[k]); part('lines', FIELD.LINES, lines); field = s / n; }
+    return { areas, grass, dirt, lines, field };
   }
 
   // ---- wear --------------------------------------------------------------------------------------------
@@ -218,15 +226,18 @@ export class Surface {
       if (!a) continue; if (a <= 3) { rough[q] = 172 + lf[q] * 0.3; const sg = Math.floor((wx(i) + 1000) / 24) & 1 ? 1 : -1; this.lx[q] = Math.round(up[0] * m * sg); this.ly[q] = Math.round(up[1] * m * sg); this.dir[q] = 1; } else scuff[q] = 185 + mf[q] * 0.27; }
     this._spots(seed, 1); this._mark(0, 0, GW - 1, GH - 1);
   }
-  /** The morning after a game: growth everywhere, wear where people stood and ran, faded chalk. Never a reset. */
-  wear(seed, day, rain = false, growth = 1) {
-    const { area, rough, scuff, chalk, chalkM, mf, lx, ly } = this, s = seed + day * 101; this.stamp.fill(0);
+  /**
+   * The morning after a game: growth everywhere, wear where people stood and ran, faded chalk. Never a reset. `night`
+   * (season.nightWear) says how hard the game and the weather were on each part: skin, mound, the fielders' patches, chalk.
+   */
+  wear(seed, day, rain = false, growth = 1, night = null) {
+    const { area, rough, scuff, chalk, chalkM, mf, lx, ly } = this, s = seed + day * 101, f = night || { skin: 1, mound: 1, spots: 1, chalk: 1, grow: 1 }; this.stamp.fill(0);
     for (let j = 0; j < GH; j++) { const y = wy(j); for (let i = 0; i < GW; i++) { const q = j * GW + i, a = area[q];
-      if (chalkM[q]) { const x = wx(i); chalk[q] = chalk[q] * (Math.hypot(x, y) < 22 ? WEAR.CHALK_KEEP_PLATE : WEAR.CHALK_KEEP + WEAR.CHALK_KEEP_VAR * vnoise(x / 20, y / 20, s)); }
+      if (chalkM[q]) { const x = wx(i); chalk[q] = chalk[q] * Math.min(0.95, f.chalk * (Math.hypot(x, y) < 22 ? WEAR.CHALK_KEEP_PLATE : WEAR.CHALK_KEEP + WEAR.CHALK_KEEP_VAR * vnoise(x / 20, y / 20, s))); }
       if (!a) continue; const x = wx(i);
-      if (a <= 3) { rough[q] = Math.min(255, rough[q] + (WEAR.GROW + vnoise(x / 30, y / 30, s) * WEAR.GROW_VAR) * growth); lx[q] = Math.round(lx[q] * LAY.NIGHT_FADE); ly[q] = Math.round(ly[q] * LAY.NIGHT_FADE); }
-      else { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? WEAR.SCUFF_LANE : 0; scuff[q] = Math.min(255, scuff[q] + WEAR.SCUFF + mf[q] * WEAR.SCUFF_MF + vnoise(x / 9, y / 9, s) * WEAR.SCUFF_VAR + lane + (rain ? WEAR.SCUFF_RAIN : 0)); } } }
-    this._spots(s, 0.8); if (growth < 1) this._patches(s, 1); this._mark(0, 0, GW - 1, GH - 1);
+      if (a <= 3) { rough[q] = Math.min(255, rough[q] + (WEAR.GROW + vnoise(x / 30, y / 30, s) * WEAR.GROW_VAR) * growth * f.grow); lx[q] = Math.round(lx[q] * LAY.NIGHT_FADE); ly[q] = Math.round(ly[q] * LAY.NIGHT_FADE); }
+      else { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? WEAR.SCUFF_LANE : 0; scuff[q] = Math.min(255, scuff[q] + (WEAR.SCUFF + mf[q] * WEAR.SCUFF_MF + vnoise(x / 9, y / 9, s) * WEAR.SCUFF_VAR + lane) * (a === 4 ? f.skin : f.mound) + (rain ? WEAR.SCUFF_RAIN : 0)); } } }
+    this._spots(s, 0.8 * f.spots); if (growth < 1) this._patches(s, 1); else if (f.blowout) this._patches(s, 0.7); this._mark(0, 0, GW - 1, GH - 1);
   }
   /**
    * Worn patches in the outfield where the fielders stand and the gaps they run to, big enough to want a mower:
@@ -240,11 +251,11 @@ export class Surface {
   }
   /** A game's worth of wear in an afternoon (a doubleheader): the fielders' patches, cleat marks on the dirt, chalk scuffed at the plate. */
   gameWear(seed, day) {
-    const { area, scuff, chalk, chalkM, mf } = this, s = seed + day * 131 + 7;
+    const { area, scuff, chalk, chalkM, mf } = this, s = seed + day * 131 + 7, G = WEAR.GAME;
     for (let j = 0; j < GH; j++) { const y = wy(j); for (let i = 0; i < GW; i++) { const q = j * GW + i, a = area[q], x = wx(i);
-      if (chalkM[q] && Math.hypot(x, y) < 30) chalk[q] *= 0.35;
-      if (a >= 4) { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? 70 : 0; scuff[q] = Math.min(255, scuff[q] + 30 + mf[q] * 0.1 + vnoise(x / 9, y / 9, s) * 40 + lane); } } }
-    this._spots(s, 1.1); this._patches(s, 0.75); this._mark(0, 0, GW - 1, GH - 1);
+      if (chalkM[q] && Math.hypot(x, y) < 30) chalk[q] *= G.PLATE_CHALK;
+      if (a >= 4) { const lane = Math.abs(Math.abs(x) - y) * 0.7071 < 4 && y < BASE + 6 ? G.LANE : 0; scuff[q] = Math.min(255, scuff[q] + G.SCUFF + mf[q] * G.SCUFF_MF + vnoise(x / 9, y / 9, s) * G.SCUFF_VAR + lane); } } }
+    if (G.SPOTS) this._spots(s, G.SPOTS); this._patches(s, G.PATCHES); this._mark(0, 0, GW - 1, GH - 1);
   }
   _spots(seed, k) {                                                       // worn patches where fielders stand
     const pts = Object.values(FIELDERS).concat([[-BASE + 6, BASE + 8], [BASE - 6, BASE + 8]]), { area, rough } = this;

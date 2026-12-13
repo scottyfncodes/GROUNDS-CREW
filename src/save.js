@@ -18,12 +18,15 @@ export function loadSave() {
  * v1 field format itself and gives it the same look), and the onboarding steps were renumbered around driving.
  * v2 → v3: the day has a clock. A morning save starts at 8; a save from after the morning light had gone starts at noon.
  * The gates come from the day's card.
+ * v3 → v4: the morning's wear follows the last game played (`lastNight`) and a special request is kept as asked (`asked`).
+ * A v3 save has no game on record, so its next morning is an ordinary night, and its request is the one its card deals.
  */
 export function migrate(doc) {
   if (!doc || typeof doc !== 'object' || !doc.game || typeof doc.game !== 'object' || !doc.game.field) return null;
   const from = doc.v; let v = from, game = { ...doc.game };
   if (v === 1) { const t = Number.isFinite(game.tutorial) ? game.tutorial : 0; game.tutorial = t >= 4 ? 5 : t === 3 ? 4 : t >= 1 ? 3 : 0; game.hand = []; v = 2; }
   if (v === 2) { game.clock = game.light === 'afternoon' ? 12 * 60 : 8 * 60; game.watered = 0; game.facts = {}; v = 3; }
+  if (v === 3) { game.lastNight = null; v = 4; }
   if (v !== SAVE_VERSION) return null;
   return { v, from, at: doc.at, game };
 }

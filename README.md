@@ -44,10 +44,11 @@ A framework would add a megabyte and a build step without drawing a single strip
 ## The hook: draw it, mow it, show it
 
 From day 2 you can draw your own design for the outfield (or start from a stamp: Clover, Heart, Star, Baseball,
-Big C). The crew mows the outfield one way for a solid ground, then mows your design back the other way so it
-lies dark, the way logos are mown into real outfields. On game night the Cloverfield blimp goes up and the
-broadcast shows your field with a star rating (three stars needs a design on a near-perfect field), and the
-summary gives you a postcard of the field from above to save or share.
+Big C). Drive it in yourself in one pass up and down the lanes: the deck lays the drawing's squares dark and the rest
+light as you go, the way logos are mown into real outfields. Or hand it to the crew, who mow a light ground and then go
+back over the drawing. On game night the Cloverfield blimp goes up and the broadcast shows your field with a star
+rating (a drawing on a good field earns three), and the summary gives you a postcard of the field from above to save
+or share.
 
 ## The season
 
@@ -61,9 +62,18 @@ early earns a little more.
 
 Every night after the first has a card, dealt so the same one never comes twice running: a pattern the visiting
 manager wants, a drawing for the blimp, TV cameras that want hand-cut stripes, a day game after a cool night (just the
-worn patches to touch up), a heat wave (water the outfield or it browns), a doubleheader with ninety minutes between
-games, a visiting team that wants the infield grass left long, a team photo, an inspector, the band, a scout, Kids' Day,
-Fireworks Night and the rivalry game. Each card says what your hands-on job is that day. Meeting it pays at the gate. How good the field looks raises the Clovers' chance of winning; finish first and a
+worn patches to touch up), a heat wave (water the outfield or it browns), a doubleheader with two hours between
+games to touch up the worn patches, a visiting team that wants the infield grass left long, a team photo, an inspector, the band, a scout, Kids' Day,
+Fireworks Night and the rivalry game. Each card says what your hands-on job is that day. Meeting it pays at the gate.
+
+Each card also decides which jobs matter tonight: one or two count double (the TV cameras only see the outfield, the
+inspector checks the mound and the lines, Kids' Day is all about the chalk) and one barely counts. The morning plan
+names the job to leave for last. What last night's game did shows up in the morning too: a night of baserunning tears
+up the skin, a blowout wears the outfield, a quiet game leaves the chalk mostly whole. So the worst corner of the field,
+and the job worth leaving, changes from day to day.
+
+Checkerboard and Diamonds cross the outfield twice, so they are locked on the outfield until you buy the Better Mower;
+with it the crew finishes either in a day. How good the field looks raises the Clovers' chance of winning; finish first and a
 pennant banner goes up on the outfield wall for good.
 
 ## Testing hooks
