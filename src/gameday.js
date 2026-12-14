@@ -2,12 +2,14 @@
 // two teams take the field you prepared and play a few scripted moments. Not a baseball engine: a vignette.
 
 import { FIELDERS, DUGOUT, FIRST, SECOND, THIRD, HOME, MOUND, dist } from './geometry.js';
-import { PAY, SEASON_GAMES, BLIMP, DAY } from './config.js';
+import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT } from './config.js';
+import { pickPlays, playOf } from './plays.js';
 import { mulberry } from './rng.js';
 
 const BASES = [HOME, FIRST, SECOND, THIRD];
 const cardLabel = (c) => ({ art: 'Drawn for the blimp', pattern: 'Special request', rain: 'Dry infield', kids: "Kids' Day lines", fireworks: 'Fireworks Night crowd', rivalry: 'Rivalry infield', daygame: 'Day game grass', heat: 'Watered in the heat', tv: 'Hand-cut for TV', slow: 'Slow infield', double: 'Held up for two games', photo: 'Team photo at 2', inspector: 'Inspector signed off', band: 'Ready for the band', early: 'Early gates, ready', ace: 'Fresh mound for the ace' }[c.event] || 'Tonight');
-const PLAYS = ['single', 'fly', 'homer', 'grounder', 'strikeout', 'double'];
+const NUM = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth'];
 
 export class GameDay {
   constructor(sim) {
@@ -18,18 +20,24 @@ export class GameDay {
     this.board = { on: false, home: 0, away: 0, hits: 0, inning: 1 }; this.caption = ''; this.captionT = 0;
     this.actors = []; this.ball = null; this.runners = []; this.queue = []; this.playI = 0; this.done = false;
     // the evening is decided up front, so skipping it pays the same as watching it
-    const pool = PLAYS.slice(), pick = () => pool.splice(Math.floor(this.rng() * pool.length), 1)[0];
-    this.plays = [pick(), pick(), pick()]; if (this.part === 1) this.plays.length = 2; if (!this.plays.some((p) => p === 'single' || p === 'double' || p === 'homer')) this.plays[1] = 'single';
-    if (this.rng() < 0.45 && !this.plays.includes('homer')) this.plays[2] = 'homer';
-    let on = 0, runs = 0; for (const p of this.plays) { if (p === 'single') { if (on >= 3) { runs++; on--; } on++; } else if (p === 'double') { runs += Math.max(0, on - 1); on = Math.min(on, 1) + 1; } else if (p === 'homer') { runs += on + 1; on = 0; } }
-    // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
+    // the field at the gates picks the plays: each part kept well makes its good play, each part left its bad one
     this.field = sim.refresh().field; this.card = sim.card; this.met = sim.cardMet(); this.fireworks = this.card.event === 'fireworks'; this.sparks = 0; this.stars = sim.blimpStars(); this.look = sim.outfieldLook(); this.blimp = 0; this.hand = sim.handReport();
-    const win = this.rng() < 0.3 + 0.45 * this.field; let home = runs + Math.floor(this.rng() * 3), away = Math.floor(this.rng() * 4);
-    if (win && home <= away) home = away + 1 + Math.floor(this.rng() * 2); if (!win && away <= home) away = home + 1 + Math.floor(this.rng() * 2);
+    const c = sim.cond, show = sim.mowedDesign ? { kind: 'design', name: sim.mowedDesign.name } : this.hand.share >= 0.5 ? { kind: 'hand' } : sim.patternDone.outfield && sim.patternDone.outfield !== 'classic' ? { kind: 'pattern', name: this.look } : { kind: 'crew' };
+    this.show = show; this.plays = pickPlays({ areas: { ...c.areas, lines: c.lines }, x2: this.card.x2, show }, this.rng, this.part === 1 ? PLAYS_NIGHT.FIRST_GAME : undefined);
+    const book = this.plays.map(playOf), runs = book.reduce((n, p) => n + p.runs, 0);
+    // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
+    const win = this.rng() < 0.3 + 0.45 * this.field; let away = runs + Math.floor(this.rng() * 3), home;
+    if (win) home = away + 1 + Math.floor(this.rng() * 3); else { if (!away) away = 1; home = Math.max(0, away - 1 - Math.floor(this.rng() * 2)); }
     this.final = { home, away };
+    // the Clovers' runs come in between the visitors' at-bats, an inning or two at a time
+    const spread = (n) => { const at = this.plays.map(() => 0); for (let r = 0; r < n; r++) at[1 + Math.floor(this.rng() * (this.plays.length - 1))]++; return at; };
+    this.homeAt = spread(home); this.awayAt = spread(away - runs);   // the visitors' other runs come in between the plays too
+    // the lines for the summary: what the field did tonight, tied to the jobs (the part left first)
+    const tied = book.filter((p) => p.story), order = [...tied.filter((p) => !p.good), ...tied.filter((p) => p.good && (this.card.x2 || []).includes(p.area)), ...tied.filter((p) => p.good)];
+    this.story = [...new Set(order)].slice(0, 3).map((p) => ({ good: p.good, area: p.area, text: p.story(show) }));
     // what the game does to the field, decided with the rest of the evening: it shapes tomorrow morning's wear
-    const count = (...k) => this.plays.filter((p) => k.includes(p)).length;
-    this.night = { runs: home + away, hits: count('single', 'double', 'homer') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count('double', 'homer') + Math.floor(this.rng() * 3), ks: count('strikeout') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };
+    const count = (fn) => book.filter(fn).length;
+    this.night = { runs: home + away, hits: count((p) => p.anim === 'hit') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count((p) => p.anim === 'hit' && p.bases >= 2) + Math.floor(this.rng() * 3), ks: count((p) => p.anim === 'k' || p.anim === 'linefoul') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };
   }
 
   say(text, secs = 2.6) { this.caption = text; this.captionT = secs; this.sim.emit('caption', { text }); }
@@ -65,42 +73,69 @@ export class GameDay {
   }
   go(phase) { this.phase = phase; this.pt = 0; this.queue.length = 0; }
 
+  // the Clovers take the field they prepared; the visitors bat
   takeField() {
-    Object.entries(FIELDERS).forEach(([role, p], i) => { const a = this.actor('away', role, [DUGOUT.away[0] - i * 2, DUGOUT.away[1] + (i % 3) * 3], DUGOUT.away); this.at(0.2 + i * 0.12, () => this.send(a, p, 52)); });
-    this.say('Here come the teams.', 3);
+    Object.entries(FIELDERS).forEach(([role, p], i) => { const a = this.actor('home', role, [DUGOUT.home[0] + i * 2, DUGOUT.home[1] + (i % 3) * 3], DUGOUT.home); this.at(0.2 + i * 0.12, () => this.send(a, p, 52)); });
+    this.say('Here come the Clovers.', 3);
   }
 
-  batter() { const b = this.actor('home', 'BAT', DUGOUT.home, [-7, 0.5], 40); b.face = 1; this.sim.emit('walkup', {}); return b; }
-  retire(a) { this.send(a, DUGOUT.home, 36); this.at(5, () => { this.actors = this.actors.filter((x) => x !== a); }); }
-  score(n) { if (n > 0) { this.board.home += n; this.cheer = 1; this.sim.emit('score', { n }); } }
-  advance(bases, bat) {                                          // everyone on base moves up; the batter joins them
-    let runs = 0; const all = this.runners.concat(bat ? [{ a: bat, base: 0 }] : []), keep = [];
-    for (const r of all) { const dest = r.base + bases, a = r.a; let delay = 0;
+  batter() { const b = this.actor('away', 'BAT', DUGOUT.away, [-7, 0.5], 40); b.face = 1; this.sim.emit('walkup', {}); return b; }
+  retire(a) { this.send(a, DUGOUT.away, 36); this.at(5, () => { this.actors = this.actors.filter((x) => x !== a); }); }
+  score(n) { if (n > 0) { this.board.away += n; this.cheer = 0.15; this.sim.emit('groan', { n }); } }
+  /** Everyone on base moves up `adv` bases and the batter `bat` bases (0: out). Returns the runs that scored. */
+  advance(adv, bat, bases) {
+    let runs = 0; const all = this.runners.map((r) => ({ ...r, go: adv })).concat(bat && bases ? [{ a: bat, base: 0, go: bases }] : []), keep = [];
+    for (const r of all) { const dest = r.base + r.go, a = r.a; let delay = 0;
       for (let b = r.base + 1; b <= Math.min(4, dest); b++) { const to = BASES[b % 4]; this.at(delay, () => this.send(a, to, 44)); delay += 90 / 44; }
-      if (dest >= 4) { runs++; this.at(delay + 0.3, () => this.retire(a)); } else { r.base = dest; keep.push(r); } }
+      if (dest >= 4) { runs++; this.at(delay + 0.3, () => this.retire(a)); } else { r.base = dest; keep.push({ a, base: dest }); } }
     this.runners = keep; return runs;
   }
+  clearBases() { for (const r of this.runners) this.retire(r.a); this.runners = []; }
 
   nextPlay() {
+    this.clearBases();
     if (this.playI >= this.plays.length) { this.go('final'); this.board.home = this.final.home; this.board.away = this.final.away; this.board.inning = 9;
       this.say(this.final.home > this.final.away ? `Clovers win, ${this.final.home}–${this.final.away}.` : `The ${this.opp.short} take it, ${this.final.away}–${this.final.home}.`, 3.4); this.cheer = 1; this.sim.emit('final', { win: this.final.home > this.final.away }); return; }
-    const kind = this.plays[this.playI++], bat = this.batter(), P = this.who('P'), f = (r) => this.who(r), back = (a, r) => this.at(1.2, () => this.send(a, FIELDERS[r], 30)), end = (t) => this.at(t, () => { this.pt = 0; this.queue.length = 0; this.nextPlay(); });
-    this.pt = 0;
-    this.at(1.9, () => { if (P) P.pose = 'throw'; this.throwBall(MOUND, [0, 1], 0.5, 1.5); this.sim.emit('pitch', {}); });
-    this.at(2.35, () => { bat.pose = 'swing'; if (P) P.pose = 'stand'; });
-    const hit = (to, dur, arc) => this.at(2.42, () => { this.throwBall([0, 1], to, dur, arc); this.sim.emit('crack', {}); });
-    if (kind === 'strikeout') { this.at(2.5, () => { this.sim.emit('whiff', {}); this.say('Swing and a miss. Strike three.'); }); this.at(3.6, () => { bat.pose = 'stand'; this.retire(bat); }); end(5.4); return; }
-    this.board.hits += kind === 'fly' || kind === 'grounder' ? 0 : 1;
-    if (kind === 'single') { const spot = [-112, 205]; hit(spot, 1.5, 22); this.at(2.5, () => { bat.pose = 'stand'; this.send(f('LF'), spot, 50); this.cheer = 0.7; this.say('Base hit to left.'); this.score(this.advance(1, bat)); });
-      this.at(4.3, () => { this.throwBall(spot, FIELDERS.SS, 0.9, 10); back(f('LF'), 'LF'); }); end(6.6); }
-    else if (kind === 'double') { const spot = [165, 232]; hit(spot, 1.9, 26); this.at(2.5, () => { bat.pose = 'stand'; this.send(f('RF'), spot, 50); this.cheer = 0.8; this.say('Into the corner. Stand-up double.'); this.score(this.advance(2, bat)); });
-      this.at(4.8, () => { this.throwBall(spot, FIELDERS['2B'], 1.1, 14); back(f('RF'), 'RF'); }); end(7.6); }
-    else if (kind === 'homer') { hit([36, 452], 2.7, 90); this.at(2.5, () => { bat.pose = 'stand'; this.say('High, deep… gone! Clovers score.', 3.6); this.send(f('CF'), [20, 372], 46); });
-      this.at(5.0, () => { this.cheer = 1; this.sim.emit('roar', {}); this.score(this.advance(4, bat)); }); this.at(6.2, () => back(f('CF'), 'CF')); end(11.6); }
-    else if (kind === 'fly') { const spot = [14, 296]; hit(spot, 2.5, 70); this.at(2.5, () => { bat.pose = 'stand'; this.send(f('CF'), spot, 40); this.send(bat, FIRST, 40); this.say('Lifted to center…'); });
-      this.at(5.0, () => { this.say('Caught. One away.'); this.sim.emit('clap', {}); this.retire(bat); back(f('CF'), 'CF'); }); end(7); }
-    else { const ss = FIELDERS.SS; hit(ss, 0.85, 1.5); this.at(2.5, () => { bat.pose = 'stand'; this.send(bat, FIRST, 40); this.say('Grounder to short…'); });
-      this.at(3.4, () => { this.throwBall(ss, FIELDERS['1B'], 0.7, 7); }); this.at(4.2, () => { this.say('Out at first.'); this.sim.emit('clap', {}); this.retire(bat); }); end(6.2); }
+    const i = this.playI++, play = playOf(this.plays[i]); this.pt = 0; this.board.inning = Math.min(9, 1 + Math.round(i * 8 / Math.max(1, this.plays.length - 1)));
+    // the Clovers' half: runs come in off screen, said in a line, before the visitors bat again
+    const add = this.homeAt[i], them = this.awayAt[i], o0 = add || them ? 2.4 : 0, inn = ORD[Math.max(1, this.board.inning - 1)], N = (n) => NUM[n] || String(n);
+    if (them) { this.board.away += them; this.sim.emit('groan', { n: them }); }
+    if (add) { this.board.home += add; this.cheer = 1; this.sim.emit('score', { n: add }); }
+    if (add || them) this.say([add ? `Clovers ${add > 1 ? `plate ${N(add)}` : 'score one'}` : '', them ? `the ${this.opp.short} ${add ? 'get' : 'push across'} ${N(them)}` : ''].filter(Boolean).join(', ').replace(/^t/, 'T') + ` in the ${inn}.`, 2.4);
+    this.at(o0, () => this.play(play));
+  }
+
+  /** One at-bat, shown from the play book: who is on, the pitch, what the field does with the ball, and the caption. */
+  play(p) {
+    const s = this.show, set = p.set ? p.set(s) : '', o = set ? 1.3 : 0, F = (r) => this.who(r), home = (a, r) => this.at(1.2, () => this.send(a, FIELDERS[r], 30));
+    const end = (t) => this.at(t, () => { this.pt = 0; this.queue.length = 0; this.nextPlay(); });
+    if (set) this.say(set, 2.4);
+    this.runners = p.on.map((b) => { const a = this.actor('away', 'R' + b, DUGOUT.away, BASES[b], 60); return { a, base: b }; });
+    this.pt = 0; const bat = this.batter(), P = F('P'); let t = o + 1.9;
+    const pitch = (at) => { this.at(at, () => { if (P) P.pose = 'throw'; this.throwBall(MOUND, [0, 1], 0.5, 1.5); this.sim.emit('pitch', {}); }); this.at(at + 0.45, () => { bat.pose = 'swing'; if (P) P.pose = 'stand'; }); };
+    const hit = (at, to, dur, arc) => this.at(at, () => { this.throwBall([0, 1], to, dur, arc); this.sim.emit('crack', {}); });
+    const good = (at) => this.at(at, () => { this.cheer = 0.8; this.sim.emit('clap', {}); });
+    if (p.pre === 'drop') {   // a pop foul nobody can find in the long grass, then the next pitch
+      pitch(t); hit(t + 0.52, p.dropAt, 2.1, 60); this.at(t + 0.6, () => { bat.pose = 'stand'; this.send(F('3B'), p.dropAt, 46); this.say(p.say(s), 4.4); }); this.at(t + 3.2, () => this.send(F('3B'), FIELDERS['3B'], 30)); t += 3.4; }
+    if (p.anim !== 'wild') pitch(t); const c = t + 0.52;
+    switch (p.anim) {
+      case 'k': this.at(c + 0.1, () => { this.sim.emit('whiff', {}); if (!p.pre) this.say(p.say(s), 3.2); }); good(c + 0.4); this.at(c + 1.2, () => { bat.pose = 'stand'; this.retire(bat); }); end(c + 3); break;
+      case 'linefoul': hit(c, [-134, 116], 1.2, 8); this.at(c + 0.1, () => { bat.pose = 'stand'; this.say(p.say(s), 4.2); this.send(F('3B'), [-96, 90], 40); }); home(F('3B'), '3B');
+        pitch(c + 2); this.at(c + 2.6, () => this.sim.emit('whiff', {})); good(c + 2.9); this.at(c + 3.4, () => this.retire(bat)); end(c + 5.2); break;
+      case 'wild': this.at(t, () => { if (P) P.pose = 'throw'; this.sim.emit('pitch', {}); }); this.at(c - 0.4, () => { if (P) P.pose = 'stand'; this.throwBall(MOUND, [10, -30], 0.9, 2); this.say(p.say(s), 3.6); this.send(F('C'), [10, -30], 40); });
+        this.at(c, () => { bat.pose = 'stand'; this.score(this.advance(1, null, 0)); }); this.at(c + 2.6, () => this.send(F('C'), FIELDERS.C, 30)); this.at(c + 2.4, () => this.retire(bat)); end(c + 4.6); break;
+      case 'fly': hit(c, p.spot, 2.3, 70); this.at(c + 0.1, () => { bat.pose = 'stand'; this.send(F(p.fielder), p.spot, 44); this.send(bat, FIRST, 40); this.say(p.say(s), 3.6); });
+        this.at(c + 2.4, () => { this.sim.emit('clap', {}); this.cheer = 0.7; this.retire(bat); home(F(p.fielder), p.fielder); }); end(c + 4.5); break;
+      case 'ground': { const at = FIELDERS[p.fielder]; hit(c, at, 0.85, 1.5); this.at(c + 0.1, () => { bat.pose = 'stand'; this.send(bat, FIRST, 40); this.say(p.say(s), 3.4); });
+        this.at(c + 1, () => this.throwBall(at, FIELDERS['1B'], 0.7, 7)); this.at(c + 1.8, () => { this.sim.emit('clap', {}); this.cheer = 0.6; this.retire(bat); }); end(c + 3.8); break; }
+      case 'dp': { const ss = FIELDERS.SS, r = this.runners[0]; hit(c, ss, 0.8, 1.5); this.at(c + 0.1, () => { bat.pose = 'stand'; this.send(bat, FIRST, 40); if (r) this.send(r.a, SECOND, 40); this.send(F('2B'), SECOND, 40); this.say(p.say(s), 3.8); });
+        this.at(c + 0.95, () => this.throwBall(ss, SECOND, 0.45, 4)); this.at(c + 1.45, () => { this.throwBall(SECOND, FIELDERS['1B'], 0.55, 5); if (r) this.retire(r.a); this.runners = []; });
+        this.at(c + 2.05, () => { this.sim.emit('clap', {}); this.cheer = 1; this.retire(bat); home(F('2B'), '2B'); }); end(c + 4.4); break; }
+      default: { // a hit: the ball to its spot (a bad hop kicks off the dirt first), the fielder after it, everyone moves up
+        const F1 = F(p.fielder); if (p.hop) { hit(c, [-24, 120], 0.45, 2); this.at(c + 0.45, () => this.throwBall([-24, 120], p.spot, 1.1, 9)); } else hit(c, p.spot, 1.5, 20);
+        this.at(c + 0.1, () => { bat.pose = 'stand'; if (F1) this.send(F1, p.spot, 50); if (!p.pre) this.say(p.say(s), 4); this.score(this.advance(p.adv, bat, p.bases)); });
+        this.at(c + 2.4, () => { this.throwBall(p.spot, FIELDERS.SS, 0.9, 10); if (F1) home(F1, p.fielder); }); end(c + 5.2); }
+    }
   }
 
   /** The day summary: what the gate pays, a bonus for how good the field looked, tonight's card, the league. */
@@ -123,7 +158,7 @@ export class GameDay {
     const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned - (dh ? dh.paid : 0); sim.bucks += paid;
     const seasonOver = card.game === SEASON_GAMES, table = sim.standingsAfter(), place = table.findIndex((t) => t.us) + 1, pennant = seasonOver && place === 1;
     if (pennant) sim.banners.push(card.season);
-    sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign };
+    sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign, story: this.story, plays: this.plays.slice() };
     sim.lastNight = this.night; sim.mode = 'summary'; this.phase = 'over'; this.caption = ''; sim.emit('summary', sim.summary);
   }
   skip() { this.finish(); }

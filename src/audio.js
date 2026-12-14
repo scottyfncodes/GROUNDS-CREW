@@ -118,6 +118,7 @@ export class Sound {
       case 'whiff': this.burst(900, 0.22, 0.08, 0, 3); break;
       case 'clap': this.clap(); break;
       case 'score': this.stinger('rally', 0.045); this.play('cheer', 0.55); this.clap(20, 0.03); break;
+      case 'groan': this.tone(NOTE(62), 0.3, 0.03, 'triangle'); this.tone(NOTE(57), 0.45, 0.03, 'triangle', 0.16); break;
       case 'roar': this.stinger('homer', 0.05); this.play('cheer', 0.8, 1.05); break;
       case 'final': this.stinger(d.win ? 'win' : 'lose', 0.05); if (d.win) this.play('cheer', 0.6); break;
       case 'firework': this.burst(300 + Math.random() * 200, 0.6, 0.18, 0, 0.7); this.burst(2400, 0.4, 0.05, 0.05, 0.5); break;

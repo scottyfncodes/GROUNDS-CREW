@@ -214,3 +214,14 @@ body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) 
 .seg { display: inline-flex; gap: 6px; } .seg .opt { min-height: 40px; }
 /* a short landscape phone: the crew cards ride in the empty middle of the status row, clear of the field and the stick */
 @media (orientation: landscape) and (max-height: 520px) { .crewstrip { top: calc(var(--sat) + var(--s2)); bottom: auto; left: calc(var(--sal) + 236px); right: calc(var(--sar) + 128px); } .crewchip { min-height: 40px; padding: 3px 8px 5px; } body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3)); } }
+/* Gus's advice on the Tasks sheet: a button until asked, then his words */
+.ask { display: block; margin: 0 0 var(--s3); min-height: 40px; font-size: var(--t-s); }
+.gus { font-size: var(--t-s); line-height: 1.35; margin: 0 0 var(--s3); padding: var(--s2) var(--s3); border-left: 3px solid var(--brass); background: rgba(43, 58, 85, .05); }
+.gus b { font-weight: 600; color: var(--navy); }
+/* the summary: what the field did tonight, a line per play tied to a job (green kept, brick left) */
+.story { margin: var(--s2) 0 var(--s3); text-align: left; }
+.story small { display: block; font-size: var(--t-xs); letter-spacing: .1em; color: var(--brick); font-weight: 600; margin-bottom: 2px; }
+.story p { position: relative; padding-left: 14px; font-size: var(--t-s); font-weight: 400; line-height: 1.3; margin-top: 3px; }
+.story p::before { content: ''; position: absolute; left: 0; top: .42em; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.story p.no::before { background: var(--brick); }
+.nextcard .weighs b { font: 600 var(--t-s)/1.3 var(--body); }

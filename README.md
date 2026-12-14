@@ -67,14 +67,27 @@ games to touch up the worn patches, a visiting team that wants the infield grass
 Fireworks Night and the rivalry game. Each card says what your hands-on job is that day. Meeting it pays at the gate.
 
 Each card also decides which jobs matter tonight: one or two count double (the TV cameras only see the outfield, the
-inspector checks the mound and the lines, Kids' Day is all about the chalk) and one barely counts. The morning plan
-names the job to leave for last. What last night's game did shows up in the morning too: a night of baserunning tears
+inspector checks the mound and the lines, Kids' Day is all about the chalk) and one barely counts. Which job to leave
+is your call; if you want a hint, **Ask Gus** on the Tasks sheet. What last night's game did shows up in the morning too: a night of baserunning tears
 up the skin, a blowout wears the outfield, a quiet game leaves the chalk mostly whole. So the worst corner of the field,
 and the job worth leaving, changes from day to day.
 
 Checkerboard and Diamonds cross the outfield twice, so they are locked on the outfield until you buy the Better Mower;
-with it the crew finishes either in a day. How good the field looks raises the Clovers' chance of winning; finish first and a
-pennant banner goes up on the outfield wall for good.
+with it the crew finishes either in a day.
+
+## The night reacts to the field
+
+The Clovers take the field you prepared and the visitors bat. Every part of the field has a play it makes when it is
+kept and one it makes when it is left: true hops and a double play on dragged dirt, a bad hop over the shortstop on dirt
+nobody dragged, a strikeout off a freshly raked mound or a wild pitch from a pitcher slipping in the hole, a close call
+settled by fresh chalk or argued over on faded chalk. A part left undone costs a run. Each night plays five or six of
+them (`src/plays.js`), picked up front from the seed and the field at the gates, so skipping the game pays exactly what
+watching it does. The captions call out your stripes, your drawing or the pattern you cut, and the summary's "What your
+field did tonight" ties two or three of the plays to the jobs done and left.
+
+The blimp gives two stars to a good ordinary night and three to a night worth remembering: a showpiece (true lines cut
+by hand, a drawing, a checkerboard or diamonds) on a near-perfect field. How good the field looks raises the Clovers'
+chance of winning; finish first and a pennant banner goes up on the outfield wall for good.
 
 ## Testing hooks
 
