@@ -2,12 +2,14 @@
 // two teams take the field you prepared and play a few scripted moments. Not a baseball engine: a vignette.
 
 import { FIELDERS, DUGOUT, FIRST, SECOND, THIRD, HOME, MOUND, dist } from './geometry.js';
-import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT, STARS } from './config.js';
+import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT, STARS, LEAGUE } from './config.js';
 import { pickPlays, pickHome, playOf, heldPart, HELD_LINE } from './plays.js';
 import { mulberry } from './rng.js';
 
 const BASES = [HOME, FIRST, SECOND, THIRD];
-const cardLabel = (c) => ({ art: 'Drawn for the blimp', pattern: 'Special request', rain: 'Dry infield', kids: "Kids' Day lines", fireworks: 'Fireworks Night crowd', rivalry: 'Rivalry infield', daygame: 'Day game grass', heat: 'Watered in the heat', tv: 'Hand-cut for TV', slow: 'Slow infield', double: 'Held up for two games', photo: 'Team photo at 2', inspector: 'Inspector signed off', band: 'Ready for the band', early: 'Early gates, ready', ace: 'Fresh mound for the ace' }[c.event] || 'Tonight');
+const cardLabel = (c) => ({ art: 'Drawn for the blimp', pattern: 'Special request', rain: 'Dry infield', kids: "Kids' Day lines", fireworks: 'Fireworks Night crowd', rivalry: 'Rivalry infield', daygame: 'Day game grass', heat: 'Watered in the heat', tv: 'Hand-cut for TV', slow: 'Slow infield', double: 'Held up for two games', photo: 'Team photo at 2', inspector: 'Inspector signed off', band: 'Ready for the band', early: 'Early gates, ready', ace: 'Fresh mound for the ace', derby: 'Ready for the Derby', oldtimers: "Old-timers' stripes", allstar: 'All-Star field', playoff: 'Postseason field' }[c.event] || 'Tonight');
+/** A count with a thousands comma: 2,400. */
+const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const NUM = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
 const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth'];
 
@@ -30,7 +32,8 @@ export class GameDay {
     this.plays = [...top, ...bottom]; this.homeFrom = top.length;
     const book = this.plays.map(playOf), runs = (side) => book.filter((p) => (p.bat || 'away') === side).reduce((n, p) => n + p.runs, 0);
     // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
-    const win = this.rng() < 0.3 + 0.45 * this.field, ar = runs('away'), hr = runs('home'); let away = ar + Math.floor(this.rng() * 3), home = hr + Math.floor(this.rng() * 3);
+    // a tougher league each season: the field still decides most of it
+    const win = this.rng() < 0.3 + 0.45 * this.field - LEAGUE.HOME * Math.min(2, this.card.season - 1), ar = runs('away'), hr = runs('home'); let away = ar + Math.floor(this.rng() * 3), home = hr + Math.floor(this.rng() * 3);
     if (win && home <= away) home = away + 1 + Math.floor(this.rng() * 2);
     if (!win && home >= away) away = home + 1 + Math.floor(this.rng() * 2);
     this.final = { home, away };
@@ -172,13 +175,16 @@ export class GameDay {
   finish() {
     if (this.done) return; this.done = true; const sim = this.sim, card = this.card;
     // a doubleheader's first game: the exhibition's gate is paid, the score kept for the summary, then back to work
-    if (this.part === 1) { const pay = PAY.gate; sim.bucks += pay; this.phase = 'over'; this.caption = ''; sim.betweenGames({ home: this.final.home, away: this.final.away, win: this.final.home > this.final.away, end: sim.gate + DAY.FIRST_GAME, field: this.field, paid: pay }); return; }
+    if (this.part === 1) { const pay = sim.gatePay(); sim.bucks += pay; this.phase = 'over'; this.caption = ''; sim.betweenGames({ home: this.final.home, away: this.final.away, win: this.final.home > this.final.away, end: sim.gate + DAY.FIRST_GAME, field: this.field, paid: pay }); return; }
     this.board.on = true; this.board.home = this.final.home; this.board.away = this.final.away; this.lights = 1; this.crowd = this.crowdTarget = 0.9; sim.light = 'night';
     const parched = card.event === 'heat' && sim.watered < 1, cf = parched ? this.field * 0.85 : this.field;
-    let craft = Math.round(Math.max(0, (cf - PAY.craftFrom) / (1 - PAY.craftFrom)) * PAY.craft / 5) * 5; const win = this.final.home > this.final.away; if (win) { sim.record.w++; sim.season.w++; } else { sim.record.l++; sim.season.l++; }
+    let craft = Math.round(Math.max(0, (cf - PAY.craftFrom) / (1 - PAY.craftFrom)) * PAY.craft / 5) * 5; const win = this.final.home > this.final.away, post = card.post ? sim.post : null;
+    // a postseason game counts for the series, not the season's record (the all-time record counts everything)
+    if (win) sim.record.w++; else sim.record.l++; if (post) { if (win) post.w++; else post.l++; } else if (win) sim.season.w++; else sim.season.l++;
     const dh = sim.dh, rows = [{ label: 'Jobs done today', v: sim.earned }];
     if (dh) rows.push({ label: `Exhibition gate · ${dh.win ? 'won' : 'lost'} ${Math.max(dh.home, dh.away)}–${Math.min(dh.home, dh.away)} vs ${card.guest.short}`, v: dh.paid });
-    rows.push({ label: dh ? 'Gate, game two' : 'Gate', v: PAY.gate });
+    // the gate grows with the park's seats; a postseason night is a full house, twice the gate
+    const fans = sim.fans(), gate = sim.gatePay() * (post ? 2 : 1); rows.push({ label: `${post ? 'Postseason gate · a full house' : dh ? 'Gate, game two' : 'Gate'} · ${num(fans)} in the stands`, v: gate });
     if (sim.earlyMin && sim.earlyPay()) rows.push({ label: `Gates open early · ${sim.earlyMin >= 60 ? Math.floor(sim.earlyMin / 60) + ' h ' : ''}${Math.round(sim.earlyMin % 60) ? Math.round(sim.earlyMin % 60) + ' min' : ''}`.trim(), v: sim.earlyPay() });
     // your stripes are part of the craft: true lines add to it, wobbly ones take some away
     const stripes = this.hand.bonus ? `, your stripes ${Math.round(this.hand.trueness * 100)}% true` : ''; craft = Math.max(0, craft + this.hand.bonus);
@@ -187,9 +193,12 @@ export class GameDay {
     rows.push({ label: `From the blimp · ${'★'.repeat(this.stars)}${'☆'.repeat(3 - this.stars)}`, v: BLIMP[this.stars] });
     const charm = sim.charm(); if (charm) rows.push({ label: 'Park charm', v: charm });
     const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned - (dh ? dh.paid : 0); sim.bucks += paid;
-    const seasonOver = card.game === SEASON_GAMES, table = sim.standingsAfter(), place = table.findIndex((t) => t.us) + 1, pennant = seasonOver && place === 1;
+    const seasonOver = card.game === SEASON_GAMES && !post, table = sim.standingsAfter(), place = table.findIndex((t) => t.us) + 1, pennant = seasonOver && place === 1;
     if (pennant) sim.banners.push(card.season);
-    sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign, story: this.story, plays: this.plays.slice() };
+    // a top-two finish: a best-of-three home series against the other club in the top two
+    if (seasonOver && place <= LEAGUE.TOP) { const o = table.find((t, i) => !t.us && i < LEAGUE.TOP); sim.post = { season: card.season, g: 0, w: 0, l: 0, opp: o.team, over: false }; }
+    if (post && (post.w >= LEAGUE.WINS || post.l >= LEAGUE.WINS)) { post.over = true; if (post.w >= LEAGUE.WINS) sim.titles.push(card.season); }
+    sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, post: sim.post ? { ...sim.post } : null, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign, story: this.story, plays: this.plays.slice() };
     sim.lastNight = this.night; sim.mode = 'summary'; this.phase = 'over'; this.caption = ''; sim.emit('summary', sim.summary);
   }
   skip() { this.finish(); }

@@ -2,7 +2,7 @@
 import { UPGRADES, PATTERNS, PAY, SEASON_GAMES, EVENTS, DAY } from './config.js';
 import { clockText } from './season.js';
 import { AREAS } from './geometry.js';
-import { JOBS, JOB_OF_AREA, ST } from './sim.js';
+import { JOBS, JOB_OF_AREA, ST, isRider, SPLIT_GUIDE } from './sim.js';
 import { STAMPS, stamp, emptyDesign, countCells, PAINTABLE, COLS, ROWS, cellCenter } from './design.js';
 import { region, RG } from './geometry.js';
 import { makePostcard, sharePostcard } from './postcard.js';
@@ -13,7 +13,7 @@ const X = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L
 const gem = '<i class="gem" aria-hidden="true"></i>';
 const word = (kind, c) => (c >= 0.97 ? (kind === 'grass' ? 'Fresh cut' : kind === 'dirt' ? 'Smooth' : 'Crisp') : c >= 0.6 ? (kind === 'grass' ? 'Growing out' : kind === 'dirt' ? 'Scuffed' : 'Fading') : kind === 'grass' ? 'Shaggy' : kind === 'dirt' ? 'Torn up' : 'Faint');
 /** The hands-on job a card makes worth doing yourself. */
-const HERO = { trace: 'Yours today: drive the drawing in, one pass up and down the lanes.', touchup: 'Yours today: a quick touch-up of the worn patches.', full: 'Yours today: the full cut, by hand.', crew: 'Yours today: a two-way cut is a crew job. Give them the rider, then take it back for the foul grass.' };
+const HERO = { split: 'Yours today: split the two-way cut. You drive one way, the crew the other, on the two mowers.', trace: 'Yours today: drive the drawing in, one pass up and down the lanes.', touchup: 'Yours today: a quick touch-up of the worn patches.', full: 'Yours today: the full cut, by hand.', crew: 'Yours today: a two-way cut is a crew job. Give them the rider, then take it back for the foul grass.' };
 /** Clock minutes as a plain length, to the nearest five: "45 min", "2 h 10 min". */
 const dur = (min) => { const m = Math.max(5, Math.round(min / 5) * 5), h = Math.floor(m / 60), r = m % 60; return h ? `${h} h${r ? ` ${r} min` : ''}` : `${r} min`; };
 const near5 = (m) => clockText(Math.round(m / 5) * 5);
@@ -61,7 +61,9 @@ export class UI {
   strip(sim) {
     const el = $('crewstrip'); let h = '', key = '';
     for (const w of sim.workers) { const free = w.state === ST.IDLE && !w.path && sim.mode === 'day', p = w.job ? sim.jobProgress(w.job) : 0, st = free ? 'Free · tap for a job' : sim.statusOf(w).replace(/ · \d+%$/, '');
-      key += w.id + st + Math.round(p * 20) + '|'; h += `<button class="crewchip" type="button" data-w="${w.id}" data-free="${free ? 1 : ''}" style="--p:${p.toFixed(2)}" aria-label="${esc(w.name)}: ${esc(st)}"><b>${esc(w.name)}</b><span>${esc(st)}</span><i></i></button>`; }
+      // which mower they are on, once there are two
+      const m = sim.upgrades.mower && isRider(w.equip || (w.job && w.job.equip)) ? w.equip || w.job.equip : null, tag = m ? `<em class="mower" data-m="${m}">${m === 'rider2' ? 'RED' : 'GREEN'}</em>` : '';
+      key += w.id + st + m + Math.round(p * 20) + '|'; h += `<button class="crewchip" type="button" data-w="${w.id}" data-free="${free ? 1 : ''}" style="--p:${p.toFixed(2)}" aria-label="${esc(w.name)}: ${esc(st)}${m ? `, on the ${sim.mowerName(m)}` : ''}"><b>${esc(w.name)}</b>${tag}<span>${esc(st)}</span><i></i></button>`; }
     if (sim.handoff) { key += 'q'; h += `<button class="crewchip" type="button" disabled><b>Your lanes</b><span>Next free hand</span></button>`; }
     if (this.cache.strip !== key) { this.cache.strip = key; el.innerHTML = h; }
   }
@@ -88,8 +90,11 @@ export class UI {
       if (c.areas.length > 1) h += `<div class="tabs" role="tablist">${c.areas.map((k) => `<button class="opt" type="button" role="tab" aria-selected="${k === c.area}" data-act="area" data-arg="${k}">${esc(AREAS[k].label)}</button>`).join('')}</div>`;
       if (def.patterned && !active) { const req = c.area === 'outfield' && sim.card.event === 'pattern' ? sim.card.pattern : null; h += `<div class="opts" role="group" aria-label="Mowing pattern">${sim.patternsOwned(c.area).map((p) => p.id === 'design' ? `<button class="opt" type="button" data-act="draw" aria-pressed="${c.pattern === 'design'}"><i class="swatch swatch--design"></i>${countCells(sim.design) ? esc(sim.designName) : 'Draw your own'}${sim.card.event === 'art' ? '<span class="tag">ASKED</span>' : !sim.designsMowed ? '<span class="tag">NEW</span>' : ''}</button>` : `<button class="opt" type="button" aria-pressed="${p.id === c.pattern}" data-act="pattern" data-arg="${p.id}"><i class="swatch swatch--${p.id}"></i>${esc(p.name)}${p.id === req ? '<span class="tag">ASKED</span>' : ''}</button>`).join('')}${sim.patternsLocked(c.area).map((p) => `<button class="opt" type="button" disabled aria-label="${esc(p.name)}: the outfield needs the Better Mower to cut it in a day"><i class="swatch swatch--${p.id}"></i>${esc(p.name)}<span class="tag">BETTER MOWER</span></button>`).join('')}</div>`; }
       if (active) h += `<p class="sub">${esc(sim.statusOf(active.worker))} (${esc(active.worker.name)})</p><div class="actions"><button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${active.worker.id}">Watch</button><button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${active.worker.id}">Call it off</button></div>`;
-      else if (def.equip === 'rider') { const dwhy = sim.driveBlocked(c.pattern === 'design' ? 'design' : null), send = why ? esc(why) : `Send ${esc(who.name)}`;
-        h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>Drive it</button></div>`;
+      else if (def.equip === 'rider') { const dwhy = sim.driveBlocked(c.pattern === 'design' ? 'design' : null), other = sim.drive && c.area === 'outfield' && sim.drive.guide === c.pattern && SPLIT_GUIDE[c.pattern], send = why ? esc(why) : `Send ${esc(who.name)}${other ? ' the other way' : ''}`;
+        // a two-way cut with both mowers in the shed: you take one direction, a groundskeeper the other, side by side
+        const split = c.area === 'outfield' && SPLIT_GUIDE[c.pattern] && sim.upgrades.mower && !sim.equip.rider && !sim.equip.rider2 && !why && !dwhy && who;
+        if (split) h += `<button class="enamel" type="button" data-act="split">Split it with ${esc(who.name)}</button><p class="sub center">You drive one way on the green mower, ${esc(who.name)} the other way on the red one.</p>`;
+        h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel${split ? ' enamel--quiet' : ''}" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>${split ? 'Drive it all' : 'Drive it'}</button></div>`;
         if (dwhy || why) h += `<p class="why">${esc(dwhy || why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; else if (def.patterned && sim.tutorial < 5) h += `<p class="sub center">Driving yourself, the pattern shows as faint guide lines.</p>`; }
       else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; }
       if (!active && v < 0.97 && c.pattern !== 'design') h += `<p class="cost">${this.costLine(key, who, def.patterned ? c.pattern : null)}</p>`;
@@ -157,6 +162,7 @@ export class UI {
       case 'mow-design': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'mow:outfield', 'design'); if (res.ok) { this.close(); g.saveSoon(); } else this.toast(res.reason); break; }
       case 'drive': g.drive(c.area === 'outfield' ? c.pattern : sim.patterns.outfield); break;
       case 'drive-design': g.drive('design'); break;
+      case 'split': { const who = c.worker || (sim.freeWorker() || {}).id; if (!g.drive(c.pattern)) break; const res = sim.assign(who, 'mow:outfield', c.pattern); if (!res.ok) this.toast(res.reason); g.saveSoon(); break; }
       case 'water': this.open('water', { worker: c && c.worker }); break;
       case 'assign-water': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'water:grass'); if (res.ok) { this.close(); g.saveSoon(); } else { this.toast(res.reason); this.render(); } break; }
       case 'steer': g.setSteer(arg); this.render(); break;
@@ -171,7 +177,7 @@ export class UI {
       case 'reset': c.confirm = true; this.render(); break;
       case 'reset-yes': g.resetProgress(); break;
       case 'gates-yes': this.close(); g.openGates(); break;
-      case 'ask-gus': { const sim = g.sim, a = sim.advice(); this.asked = sim.day; sim.say(sim.worker(a.id), "Here's what I'd do, boss.", 3); this.render(); break; }
+      case 'ask-gus': { const sim = g.sim, a = sim.askGus(); g.saveSoon(); sim.say(sim.worker(a.id), "Here's what I'd do, boss.", 3); this.render(); break; }
     }
   }
 
@@ -186,8 +192,8 @@ export class UI {
     return `<b>More work than daylight,</b> by about ${dur(-p.spare)} before the ${gates} gates.`;
   }
   /** Gus's advice: a button until it is asked for, then his words, kept for the day. */
-  gusLine() { const sim = this.game.sim, a = sim.advice(); if (this.asked !== sim.day) return `<button class="enamel enamel--quiet ask" type="button" data-act="ask-gus">Ask ${esc(a.who)}</button>`;
-    return `<p class="gus"><b>${esc(a.who)}:</b> “${esc(a.text)}”</p>`; }
+  gusLine() { const sim = this.game.sim, a = sim.advice(); if (!sim.gus || sim.gus.day !== sim.day) return `<button class="enamel enamel--quiet ask" type="button" data-act="ask-gus">Ask ${esc(a.who)}</button>`;
+    return `<p class="gus"><b>${esc(a.who)}:</b> “${esc(sim.gus.text)}”</p>`; }
   /** The estimate's verdict, looked at again every couple of seconds at most (it is only for a prompt). */
   fitSoon() { const sim = this.game.sim, c = this.cache; if (!c.fit || Math.abs(sim.time - c.fit.t) > 2) c.fit = { t: sim.time, v: sim.dayPlan().fit }; return c.fit.v; }
   /** Clock minutes a job takes: the crew's time (for one groundskeeper), or yours on the riding mower, just the long grass. */

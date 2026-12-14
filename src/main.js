@@ -24,6 +24,7 @@ function boot() {
     if (type === 'gates' && data && data.auto) { r.reset(); game.ui.toast(`${clockText(sim.gate, true)}. The gates are open.`); }
     else if (type === 'gates' && data && data.early >= 30 && sim.earlyPay()) game.ui.toast(`Opened early on a ready field: +${sim.earlyPay()}`);
     else if (type === 'between') { r.reset(); game.ui.toast(`${data.win ? 'Won' : 'Lost'} the exhibition. ${clockText(sim.gate, true)} for game two.`); }
+    else if (type === 'split') game.ui.toast(`${data.pattern === 'checker' ? 'Checkerboard' : 'Diamonds'} done: you one way, ${data.worker ? data.worker.name : 'the crew'} the other.`);
     else if (type === 'photo') game.ui.toast(data.ok ? 'Team photo: the outfield looks a picture.' : 'Team photo at 2. The outfield was not ready.'); });
   game.sound = new Sound(game.settings);
   const saved = loadSave(); let restored = false;

@@ -8,7 +8,7 @@ import { hash2, wx, wy, toneOf } from './surface.js';
 import { patternLay, SPRINKLERS } from './routes.js';
 import { maskOf, cellAt, PAINTABLE } from './design.js';
 import { GUIDE_AXES } from './drive.js';
-import { ST } from './sim.js';
+import { ST, isRider } from './sim.js';
 import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawHose, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
 
 const K = 0.8;                                          // ground foreshortening of the oblique view
@@ -79,7 +79,7 @@ export class Renderer {
   /** Where the steering stick sits on screen: a thumb's width below the mower, kept clear of the bottom bar. */
   stickCentre() { const m = this._mower || [this.sim.drive ? this.sim.drive.x : 0, this.sim.drive ? this.sim.drive.y : 0], x = this.sx(m[0]), y = this.sy(m[1]);
     return [clamp(x, FEEL.STICK_PX + 8, this.vw - FEEL.STICK_PX - 8), Math.min(y + FEEL.STICK_BELOW, this.vh - this.insets.bottom - FEEL.STICK_PX * 0.6)]; }
-  workerBox(w) { const u = FEEL.SPRITE_FT * this.cam.s, hgt = (heightOf(CHARS[w.id]) + (w.equip === 'rider' ? 5 : 0)) * u, x = this.sx(w.x), y = this.sy(w.y); return { x0: x - 8 * u, x1: x + 8 * u, y0: y - hgt, y1: y + 2 * u, cx: x, cy: y - hgt / 2 }; }
+  workerBox(w) { const u = FEEL.SPRITE_FT * this.cam.s, hgt = (heightOf(CHARS[w.id]) + (isRider(w.equip) ? 5 : 0)) * u, x = this.sx(w.x), y = this.sy(w.y); return { x0: x - 8 * u, x1: x + 8 * u, y0: y - hgt, y1: y + 2 * u, cx: x, cy: y - hgt / 2 }; }
 
   // ---- static scenery ----------------------------------------------------------------------------------
 
@@ -229,7 +229,7 @@ export class Renderer {
     g.drawImage(S.canvas, X(BOUNDS.x0), Y(BOUNDS.y1), GW / RES * s, GH / RES * s * K); g.imageSmoothingEnabled = false;
     const ov = (cvs, a) => { g.globalAlpha = a; g.imageSmoothingEnabled = true; g.drawImage(cvs, X(BOUNDS.x0), Y(BOUNDS.y1), GW / RES * s, GH / RES * s * K); g.imageSmoothingEnabled = false; g.globalAlpha = 1; };
     if (this.preview) ov(this.previewOverlay(this.preview.area, this.preview.pattern), 0.85);
-    if (dv && dv.guide && dv.showGuide && dv.phase === 'drive') ov(this.guideOverlay(dv.guide, dv.stage), 0.5);
+    if (dv && dv.guide && dv.showGuide && dv.phase === 'drive') ov(this.guideOverlay(dv.lanes, dv.stage), 0.5);
     if (this.hint) ov(this.areaOverlay(this.hint), this.reduced ? 0.7 : 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(t * 3.2)));
     if (this.selected && AREAS[this.selected]) ov(this.areaOverlay(this.selected), 0.95);
     if (this.routeFx) { const r = this.routeFx; r.t += dt; const a = clamp(1.6 - r.t, 0, 1) * 0.75; if (a <= 0) this.routeFx = null; else { g.strokeStyle = `rgba(255,248,225,${a})`; g.lineWidth = Math.max(1, 1.2 * s); g.setLineDash([5 * s, 5 * s]); g.lineDashOffset = -t * 30; g.beginPath(); for (const sg of r.segs) { g.moveTo(X(sg.a[0]), Y(sg.a[1])); g.lineTo(X(sg.b[0]), Y(sg.b[1])); } g.stroke(); g.setLineDash([]); } }
@@ -308,9 +308,11 @@ export class Renderer {
   /** Workers, their machines, parked equipment, ballplayers, birds and the ball as sortable things. */
   _actors(alpha) {
     const sim = this.sim, out = [];
-    for (const w of sim.workers) out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: w.equip === 'rider' ? 9 : 4.5, sh: 14 });
+    for (const w of sim.workers) out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: isRider(w.equip) ? 9 : 4.5, sh: 14 });
     if (sim.drive) { const w = sim.drive.boss; out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: 9, sh: 14 }); }
-    for (const e in NAV.park) if (!sim.equip[e] || (!sim.worker(sim.equip[e]).equip && !(e === 'rider' && sim.worker(sim.equip[e]).state === ST.COLLECT && sim.worker(sim.equip[e]).timer < FEEL.COLLECT_TIME * 0.5))) out.push({ kind: 'parked', e, x: NAV.park[e][0], y: NAV.park[e][1], sr: e === 'rider' ? 9 : 3, sh: 8 });
+    // the old red rider stays in the yard once the green one is bought; a mower being mounted is drawn with its driver
+    for (const e in NAV.park) { if (e === 'rider2' && !sim.upgrades.mower) continue; const h = sim.equip[e], hw = h && h !== 'boss' ? sim.worker(h) : null;
+      if (!h || (hw && !hw.equip && !(isRider(e) && hw.state === ST.COLLECT && hw.timer < FEEL.COLLECT_TIME * 0.5))) out.push({ kind: 'parked', e, x: NAV.park[e][0], y: NAV.park[e][1], sr: isRider(e) ? 9 : 3, sh: 8 }); }
     for (const w of sim.workers) if (w.equip === 'mat') { const hx = w.heading[0], hy = w.heading[1]; out.push({ kind: 'mat', x: lerp(w.px, w.x, alpha) - hx * 7.5, y: lerp(w.py, w.y, alpha) - hy * 7.5 + 0.01, w, sr: 5, sh: 1 }); }
     if (sim.gameday) { for (const a of sim.gameday.actors) out.push({ kind: 'player', a, x: lerp(a.px, a.x, alpha), y: lerp(a.py, a.y, alpha), sr: 3.6, sh: 11 }); const b = sim.gameday.ball; if (b) out.push({ kind: 'ball', x: b.x, y: b.y, z: b.z }); }
     for (const b of this.birds) out.push({ kind: 'bird', b, x: b.x, y: b.y - 0.5, sr: 1.5, sh: b.z * 0.3 });
@@ -364,7 +366,7 @@ export class Renderer {
       case 'cat': { const c = this.cat; drawCat(g, X(o.x), Y(o.y, WALL_H), u * 0.85, { flip: c.dir < 0, sit: c.state === 'sit', moving: c.state === 'walk', step: c.step, tail: Math.sin(t * 2) > 0.6 ? 1 : 0 }); break; }
       case 'walker': { const f = o.f, fu = Math.max(1.6, u * 1.1), fx = X(o.x), fy = Y(o.y), b = (Math.floor(f.step / 2.5) & 1) * fu * 0.5; g.fillStyle = f.c; g.fillRect(fx - fu / 2, fy - fu * 2.2 - b, fu, fu * 1.5); g.fillStyle = f.skin; g.fillRect(fx - fu * 0.4, fy - fu * 3 - b, fu * 0.8, fu * 0.8); g.fillStyle = PAL.warmCharcoal; g.fillRect(fx - fu / 2, fy - fu * 0.7, fu * 0.4, fu * 0.7 - b); g.fillRect(fx + fu * 0.1, fy - fu * 0.7 + b, fu * 0.4, fu * 0.7 - b); break; }
       case 'cart': { const r = plotter(g, X(o.x), Y(o.y), u, false); r(-4, 2, 8, 2, PAL.weatheredWood); r(-4, 4, 1, 2, PAL.weatheredWood); r(3, 4, 1, 2, PAL.weatheredWood); r(-3, 0, 2, 2, PAL.warmCharcoal); r(1, 0, 2, 2, PAL.warmCharcoal); r(4, 3, 3, 1, '#6b4a32'); r(-2, 4, 3, 1, PAL.tree); break; }
-      case 'parked': { const x = X(o.x), y = Y(o.y); if (o.e === 'rider') drawRider(g, x, y, u, { view: 'side', pro: sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else if (o.e === 'hose') drawHose(g, x - 8 * u, y, u, {}); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
+      case 'parked': { const x = X(o.x), y = Y(o.y); if (isRider(o.e)) drawRider(g, x, y, u, { view: 'side', pro: o.e === 'rider' && sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else if (o.e === 'hose') drawHose(g, x - 8 * u, y, u, {}); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
       case 'mat': { this._mat(g, X(o.x), Y(o.y), u, sim.upgrades.mat, Math.abs(o.w.heading[0]) > 0.5); g.strokeStyle = '#6b4a32'; g.lineWidth = Math.max(1, u * 0.5); g.beginPath(); g.moveTo(X(o.x), Y(o.y)); g.lineTo(X(o.x + o.w.heading[0] * 7.5) - o.w.face * 3 * u, Y(o.y + o.w.heading[1] * 7.5, 9)); g.stroke(); break; }
       case 'worker': this._worker(g, o, X, Y, u, t); break;
       case 'player': { const a = o.a, ch = this._team(a.team), pose = a.moving ? 'stand' : a.pose === 'swing' ? 'swing' : a.pose === 'throw' ? 'throw' : a.role === 'BAT' && Math.abs(a.x + 7) < 1 ? 'bat' : 'stand'; drawPerson(g, X(o.x), Y(o.y), u * 0.9, ch, pose, { flip: a.face < 0, moving: a.moving, step: a.step, t }); break; }
@@ -378,13 +380,13 @@ export class Renderer {
     const w = o.w, sim = this.sim, ch = CHARS[w.id], x = X(o.x), hop = w.hop > 0 ? Math.sin(w.hop * Math.PI) * 3 * u : 0, y = Y(o.y) - hop, flip = w.face < 0;
     const hy = w.heading[1], view = w.moving && Math.abs(hy) > 0.82 ? (hy > 0 ? 'up' : 'down') : 'side';
     const has = w.equip, cheer = w.cheer > 0, working = w.state === ST.WORKING && w.working, opt = { flip, moving: w.moving, step: w.step, t: t + w.x * 0.01, view };
-    const mounting = w.state === ST.COLLECT && w.job && w.job.type === 'mow' && w.job.worker === w && NAV.park.rider && sim.equip.rider === w.id && w.timer < FEEL.COLLECT_TIME * 0.5;
-    if (has === 'rider' || mounting) {
+    const mounting = w.state === ST.COLLECT && w.job && w.job.type === 'mow' && w.job.worker === w && isRider(w.job.equip) && sim.equip[w.job.equip] === w.id && w.timer < FEEL.COLLECT_TIME * 0.5;
+    if (isRider(has) || mounting) {
       // the machine turns smoothly through the lane ends instead of snapping round
       const target = Math.atan2(w.heading[1], w.heading[0]); if (w._vh == null) w._vh = target; let dA = target - w._vh; while (dA > Math.PI) dA -= 2 * Math.PI; while (dA < -Math.PI) dA += 2 * Math.PI;
       w._vh += Math.sign(dA) * Math.min(Math.abs(dA), (this._dt || 0.016) * 5.2);
       const vx = Math.cos(w._vh), vy = Math.sin(w._vh), rv = mounting ? 'side' : Math.abs(vy) > 0.8 ? (vy > 0 ? 'up' : 'down') : 'side', fl = rv === 'side' ? (mounting ? false : vx < 0) : false;
-      const ro = { view: rv, flip: fl, pro: sim.upgrades.mower, running: w.moving && !mounting, t, dist: w.step };
+      const ro = { view: rv, flip: fl, pro: (mounting ? w.job.equip : has) === 'rider' && sim.upgrades.mower, running: w.moving && !mounting, t, dist: w.step };
       const mh = mounting ? Math.sin(Math.min(1, (FEEL.COLLECT_TIME * 0.5 - w.timer) / 0.35) * Math.PI) * 2 * u : 0;
       if (rv === 'down') { drawPerson(g, x, y, u, ch, cheer ? 'cheer' : 'ride', { ...opt, flip: false, seat: 6, moving: false, view: 'down' }); drawRider(g, x, y, u, ro); }
       else { const seat = drawRider(g, x, y, u, ro); drawPerson(g, x + (rv === 'side' ? (fl ? 3 : -3) * u : 0), y - mh, u, ch, cheer ? 'cheer' : 'ride', { ...opt, flip: fl, seat: seat + 1, back: rv === 'up', moving: false }); }
@@ -469,12 +471,12 @@ export class Renderer {
       // the deck throws clippings out of the chute on its right, more when the grass is long
       if (dv.blades && dv.v > 3) { const n = dt * (6 + 70 * dv.load); for (let k = 0; k < 3 && Math.random() < n - k; k++) { const side = 9 + Math.random() * 6; this.puff(w.x + hy * side - hx * 2, w.y - hx * side - hy * 2, 3, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 1, 4, 9 + dv.load * 10, 0.7 + dv.load * 0.5); } } }
     for (const w of sim.workers) {
-      if (w.equip === 'rider' && w.moving && simDt > 0 && Math.random() < dt * 4) { const bx = w.x - w.heading[0] * 7, by = w.y - w.heading[1] * 7; this.puff(bx, by, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9); }
+      if (isRider(w.equip) && w.moving && simDt > 0 && Math.random() < dt * 4) { const bx = w.x - w.heading[0] * 7, by = w.y - w.heading[1] * 7; this.puff(bx, by, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9); }
       if (w.state === ST.IDLE && w.pose === 'sip' && !w.path && Math.random() < dt * 2.2) this.puff(w.x + w.face * 5, w.y, 17, 'rgba(255,255,255,.7)', 1, 0.6, 7, 1.1);
     }
     if (simDt > 0) for (const w of sim.workers) { if (w.state !== ST.WORKING || !w.working || !w.job) { if (w.moving && !w.equip && Math.random() < dt * 1.5 && region(w.x, w.y) >= RG.SKIN) this.puff(w.x, w.y, 1, '#d9b38c', 1, 2, 4, 0.5); continue; }
       const ty = w.job.type, rate = dt * (ty === 'mow' ? 26 : ty === 'drag' ? 16 : ty === 'rake' ? 9 : 12); if (Math.random() > rate) continue; const hx = w.heading[0], hy = w.heading[1];
-      if (ty === 'mow') { const side = w.equip === 'rider' ? 12 : 6; this.puff(w.x - hx * 6 + (Math.random() - 0.5) * side * Math.abs(hy) + hy * 0, w.y - hy * 6 + (Math.random() - 0.5) * side * Math.abs(hx), 2.5, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 2, 5, 10, 2.4); }
+      if (ty === 'mow') { const side = isRider(w.equip) ? 12 : 6; this.puff(w.x - hx * 6 + (Math.random() - 0.5) * side * Math.abs(hy) + hy * 0, w.y - hy * 6 + (Math.random() - 0.5) * side * Math.abs(hx), 2.5, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 2, 5, 10, 2.4); }
       else if (ty === 'chalk') this.puff(w.x + hx * 3, w.y + hy * 3, 1, '#ffffff', 1, 3, 5, 0.6); else this.puff(w.x - hx * (ty === 'drag' ? 9 : -6), w.y - hy * (ty === 'drag' ? 9 : -6), 1, '#e3bd94', 1, 6, 6, 0.8); }
     // sprinkler heads, once set, throw a slow rotating arc of water over the outfield until the gates open
     if (simDt > 0 && sim.mode === 'day' && sim.sprinklers.length && this.parts.length < 230) for (const i of sim.sprinklers) { const p = SPRINKLERS[i]; if (!p) continue; const a = this.t * 1.7 + i * 1.9, n = dt * (this.reduced ? 8 : 40);
