@@ -3,13 +3,13 @@ import { FEEL } from './config.js';
 import { clockText } from './season.js';
 import { AREAS, areaAt, dist } from './geometry.js';
 import { Surface, gx, gy } from './surface.js';
-import { Sim, ST, JOBS } from './sim.js';
+import { Sim, ST, JOBS, localDate } from './sim.js';
 import { newSeed } from './rng.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
 import { UI } from './ui.js';
 import { bindInput } from './input.js';
-import { loadSave, writeSave, clearSave, loadSettings, writeSettings, migrate, encodeCode, decodeCode } from './save.js';
+import { loadSave, writeSave, clearSave, loadSettings, writeSettings, migrate, encodeCode, decodeCode, loadDaily, recordDaily } from './save.js';
 
 const errorBox = document.getElementById('error');
 const fail = (msg) => { errorBox.textContent = `Something went wrong: ${msg}. Reloading usually fixes it.`; errorBox.hidden = false; };
@@ -25,13 +25,18 @@ function boot() {
     else if (type === 'gates' && data && data.early >= 30 && sim.earlyPay()) game.ui.toast(`Opened early on a ready field: +${sim.earlyPay()}`);
     else if (type === 'between') { r.reset(); game.ui.toast(`${data.win ? 'Won' : 'Lost'} the exhibition. ${clockText(sim.gate, true)} for game two.`); }
     else if (type === 'split') game.ui.toast(`${data.pattern === 'checker' ? 'Checkerboard' : 'Diamonds'} done: you one way, ${data.worker ? data.worker.name : 'the crew'} the other.`);
+    else if (type === 'daily') { game.dailyResult = recordDaily(sim.daily.date, data); game.ui.open('daily'); }
     else if (type === 'photo') game.ui.toast(data.ok ? 'Team photo: the outfield looks a picture.' : 'Team photo at 2. The outfield was not ready.'); });
   game.sound = new Sound(game.settings);
   const saved = loadSave(); let restored = false;
-  if (saved.data) { try { sim.fromSave(saved.data); restored = true; } catch (err) { saved.error = err; clearSave(); } }
-  if (!restored) { sim.reseed(newSeed()); surface.initWorn(sim.seed); sim.refresh(); }   // a saved park keeps its own seed
+  // the daily blimp (?daily): today's fresh outfield, nothing from the park but its drawing table, and the park's save untouched
+  const daily = new URLSearchParams(location.search).has('daily'); game.daily = daily;
+  if (daily) sim.startDaily(localDate(), saved.data && saved.data.upgrades, saved.data && Array.isArray(saved.data.gallery) ? saved.data.gallery : [], saved.data && saved.data.frame);
+  else if (saved.data) { try { sim.fromSave(saved.data); restored = true; } catch (err) { saved.error = err; clearSave(); } }
+  if (!restored && !daily) { sim.reseed(newSeed()); surface.initWorn(sim.seed); sim.refresh(); }   // a saved park keeps its own seed
   surface.flush(true);
   const r = game.renderer = new Renderer(canvas, sim, surface); r.director = game.settings.director !== false;
+  game.dailyRecord = loadDaily();   // the title says whether today's blimp is done
   const ui = game.ui = new UI(game);
 
   const insets = () => { const land = innerWidth > innerHeight, sat = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0, rect = (sel) => { const el = document.querySelector(sel); return el && !el.hidden ? el.getBoundingClientRect() : null; };
@@ -45,7 +50,7 @@ function boot() {
   game.reframe = () => r.frame(insets());
   addEventListener('resize', layout); addEventListener('orientationchange', () => setTimeout(layout, 120)); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
 
-  game.start = () => { if (sim.mode !== 'title') return; sim.start(); document.body.dataset.mode = 'day'; r.userMoved = false; r.frame(insets()); if (sim.day > 1) ui.showCard(); };
+  game.start = () => { if (sim.mode !== 'title') return; sim.start(); document.body.dataset.mode = 'day'; r.userMoved = false; r.frame(insets()); if (sim.day > 1 && !sim.daily) ui.showCard(); };
   game.setSpeed = (n) => { game.speed = n; game.paused = false; };
   game.cycleSpeed = () => { game.speed = game.speed === 1 ? 2 : game.speed === 2 ? 4 : 1; game.paused = false; };
   game.togglePause = () => { if (sim.mode === 'title' || sim.mode === 'summary') return; game.paused = !game.paused; };
@@ -53,7 +58,11 @@ function boot() {
   game.setDirector = (on) => { game.settings.director = on; r.director = on; r.userMoved = false; r.follow = null; if (!on) r.to = { ...r.home }; writeSettings(game.settings); };
   game.setSteer = (v) => { game.settings.steer = v === 'on' ? 'on' : 'under'; writeSettings(game.settings); };
   game.setMuted = (m) => { game.settings.muted = m; game.sound.applyVolume(); writeSettings(game.settings); };
-  game.save = () => { if ((sim.mode === 'title' && !restored) || game.importing) return; writeSave(sim.toSave()); game.saveT = 0; };
+  game.save = () => { if ((sim.mode === 'title' && !restored) || game.importing || daily) return; writeSave(sim.toSave()); game.saveT = 0; };
+  /** Saved drawings belong to the park: from the daily blimp they are written into the park's save, and nothing else is. */
+  game.saveGallery = () => { if (!daily) { game.saveSoon(); return; } const s = loadSave(); if (s.data) { s.data.gallery = sim.gallery; writeSave(s.data); } };
+  game.leave = () => { location.href = location.pathname; };
+  game.dailyAgain = () => { location.reload(); };
   game.saveSoon = () => { game.saveT = Math.max(game.saveT, 19.2); };
   game.openGates = () => { r.reset(); sim.openGates(); game.paused = false; };
   game.skipGame = () => { if (sim.gameday) sim.gameday.skip(); };
@@ -70,6 +79,7 @@ function boot() {
   /** A tap on the world: a groundskeeper first, then whatever part of the field is under the finger. */
   game.tap = (px, py) => {
     game.sound.unlock(); if (sim.mode !== 'day' || sim.drive) return;
+    if (sim.daily) { game.sound.click(); if (sim.daily.done) ui.open('daily'); else if (!sim.jobs['mow:outfield']) ui.act('draw'); else { const j = sim.jobs['mow:outfield']; ui.openWorker(j.worker.id); } return; }
     let best = null, bd = 30; for (const w of sim.workers) { const b = r.workerBox(w), dx = Math.max(b.x0 - px, 0, px - b.x1), dy = Math.max(b.y0 - py, 0, py - b.y1), d = Math.hypot(dx, dy); if (d < 14 && d < bd) { bd = d; best = w; } }
     if (best) { game.sound.click(); ui.openWorker(best.id); return; }
     const found = [], add = (a) => { if (a && !found.includes(a)) found.push(a); }, rad = 16, [x0, y0] = r.toWorld(px, py); add(areaAt(x0, y0));
@@ -166,6 +176,8 @@ function boot() {
   fetch('assets/brand/logo.svg').then((res) => (res.ok ? res.text() : '')).then((svg) => { if (svg.includes('<svg') && !/<script|onload=|javascript:/i.test(svg)) game.logo = svg; }).catch(() => {});
 
   document.body.dataset.mode = 'title'; layout();
+  // the daily blimp starts straight at the drawing table
+  if (daily) { document.body.toggleAttribute('data-daily', true); game.start(); ui.act('draw'); }
   if (saved.error) ui.toast('Your saved park could not be read, so this is a fresh one.');
   const ready = () => { document.getElementById('title').dataset.ready = '1'; };
   (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => requestAnimationFrame(() => requestAnimationFrame(ready)));

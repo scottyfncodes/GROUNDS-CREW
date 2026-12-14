@@ -198,7 +198,7 @@ export class GameDay {
     // a top-two finish: a best-of-three home series against the other club in the top two
     if (seasonOver && place <= LEAGUE.TOP) { const o = table.find((t, i) => !t.us && i < LEAGUE.TOP); sim.post = { season: card.season, g: 0, w: 0, l: 0, opp: o.team, over: false }; }
     if (post && (post.w >= LEAGUE.WINS || post.l >= LEAGUE.WINS)) { post.over = true; if (post.w >= LEAGUE.WINS) sim.titles.push(card.season); }
-    sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, post: sim.post ? { ...sim.post } : null, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign, story: this.story, plays: this.plays.slice() };
+    sim.summary = { day: sim.day, season: card.season, game: card.game, opp: card.opp, home: this.final.home, away: this.final.away, win, field: this.field, rows, total, bucks: sim.bucks, record: { ...sim.season }, place, table: table.slice(0, 6), seasonOver, pennant, post: sim.post ? { ...sim.post } : null, next: sim.nextCard(), stars: this.stars, look: this.look, by: sim.mowedDesign ? sim.mowedDesign.by : sim.outfieldBy, designed: !!sim.mowedDesign, name: sim.mowedDesign ? sim.mowedDesign.name : null, code: sim.mowedDesign ? sim.mowedDesign.code : null, frame: sim.frame, story: this.story, plays: this.plays.slice() };
     sim.lastNight = this.night; sim.mode = 'summary'; this.phase = 'over'; this.caption = ''; sim.emit('summary', sim.summary);
   }
   skip() { this.finish(); }

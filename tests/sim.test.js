@@ -108,7 +108,7 @@ test('a better field wins more often, and a season ends in the standings', () =>
   sim.nextDay(); assert.deepEqual(sim.season, { w: 0, l: 0 }); assert.equal(sim.card.season, 2); assert.equal(sim.card.game, 1);
 });
 
-import { stamp, maskOf, countCells, packDesign, unpackDesign, PAINTABLE } from '../src/design.js';
+import { stamp, maskOf, countCells, packDesign, unpackDesign, unpackLegacy, shareCode, readShare, PAINTABLE } from '../src/design.js';
 import { AREAS as AR } from '../src/geometry.js';
 import { wx, wy, gx, gy } from '../src/surface.js';
 
@@ -120,9 +120,9 @@ test('a design is mown in: dark under the drawing, light everywhere else; the bl
   const m = maskOf(d); let ok = 0, bad = 0; const W = surface.area.length / 1040;
   for (let q = 0; q < surface.area.length; q += 37) if (surface.area[q] === AR.outfield.id) { const i = q % 1240, j = (q / 1240) | 0, want = !m(wx(i), wy(j)); light(surface, q) === want ? ok++ : bad++; }
   assert.ok(bad / (ok + bad) < 0.03, `${bad} of ${ok + bad} texels wrong`);
-  assert.deepEqual(sim.mowedDesign, { name: 'Clover', cells: countCells(d), by: 'Gus' });
+  assert.deepEqual(sim.mowedDesign, { name: 'Clover', cells: countCells(d), by: 'Gus', code: shareCode(d, 'Clover') }); assert.deepEqual(Array.from(readShare(sim.mowedDesign.code).cells), Array.from(d));
   surface.finishAll(); sim.refresh(); sim.patternDone.outfield = 'design'; assert.equal(sim.blimpStars(), 3); assert.equal(sim.cardMet(), true);
-  sim.openGates(); sim.gameday.skip(); assert.ok(sim.summary.rows.some((r) => r.label.startsWith('From the blimp') && r.v === 30)); assert.equal(sim.summary.designed, true);
+  sim.openGates(); sim.gameday.skip(); assert.ok(sim.summary.rows.some((r) => r.label.startsWith('From the blimp') && r.v === 30)); assert.equal(sim.summary.designed, true); assert.equal(sim.summary.name, 'Clover'); assert.equal(sim.summary.code, sim.mowedDesign.code);
   assert.deepEqual(Array.from(unpackDesign(packDesign(d))), Array.from(d));
 });
 
@@ -232,7 +232,7 @@ test('saves keep the hand-cut field and stripes; a version 1 save loads with not
   const v1 = JSON.parse(readFileSync(new URL('./fixtures/save-v1.json', import.meta.url), 'utf8')), m = migrate(v1); assert.equal(m.from, 1); assert.equal(m.v, SAVE_VERSION);
   const s3 = new Surface(null), sim3 = new Sim(s3); sim3.fromSave(m.game); const g = v1.game ?? v1;
   assert.equal(sim3.day, g.day); assert.equal(sim3.bucks, g.bucks); assert.deepEqual(sim3.upgrades, g.upgrades); assert.deepEqual(sim3.record, g.record); assert.deepEqual(sim3.banners, g.banners);
-  assert.equal(sim3.designName, g.designName); assert.equal(packDesign(sim3.design), g.design); assert.equal(sim3.designsMowed, g.designsMowed); assert.deepEqual(sim3.hand.list, []);
+  assert.equal(sim3.designName, g.designName); assert.equal(packDesign(sim3.design), packDesign(unpackLegacy(g.design)), 'the old drawing, each square now four'); assert.equal(countCells(sim3.design), countCells(unpackLegacy(g.design))); assert.equal(sim3.designsMowed, g.designsMowed); assert.deepEqual(sim3.hand.list, []);
   // the old light/dark bit becomes the same look in the new lay model
   let lt = 0, ot = 0; for (let q = 0; q < s3.area.length; q += 29) if (s3.area[q] === AR.outfield.id) { ot++; if (light(s3, q)) lt++; } assert.ok(lt / ot > 0.2 && lt / ot < 0.8, `two shades ${lt / ot}`);
   assert.ok(sim3.cond.field > 0.3 && sim3.cond.field <= 1, `field ${sim3.cond.field}`); assert.equal(sim3.tutorial, 5);
@@ -466,8 +466,8 @@ test('last night\'s game wears this morning: runners tear the dirt, strikeouts d
 
 test('a version 4 save keeps last night\'s game; a version 3 save starts from an ordinary night', () => {
   const { sim } = fresh(); sim.lastNight = { runs: 9, hits: 12, xbh: 3, ks: 7, margin: 4 }; const doc = JSON.parse(JSON.stringify({ v: SAVE_VERSION, at: 1, game: sim.toSave() }));
-  assert.equal(SAVE_VERSION, 5); const s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game); assert.deepEqual(s2.lastNight, sim.lastNight);
-  const v3 = JSON.parse(JSON.stringify(doc)); v3.v = 3; delete v3.game.lastNight; const m = migrate(v3); assert.equal(m.v, 5); assert.equal(m.game.lastNight, null); const s3 = new Sim(new Surface(null)); s3.fromSave(m.game); assert.equal(s3.lastNight, null); assert.equal(s3.night.skin, 1);
+  const s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game); assert.deepEqual(s2.lastNight, sim.lastNight);
+  const v3 = JSON.parse(JSON.stringify(doc)); v3.v = 3; delete v3.game.lastNight; const m = migrate(v3); assert.equal(m.v, SAVE_VERSION); assert.equal(m.game.lastNight, null); const s3 = new Sim(new Surface(null)); s3.fromSave(m.game); assert.equal(s3.lastNight, null); assert.equal(s3.night.skin, 1);
   const bad = JSON.parse(JSON.stringify(doc)); bad.game.lastNight = { runs: 'lots' }; const s4 = new Sim(new Surface(null)); s4.fromSave(migrate(bad).game); assert.equal(s4.lastNight, null);
 });
 
@@ -673,14 +673,141 @@ test('version 5 saves keep Gus\'s answer for the day, the postseason and the tit
   const doc = JSON.parse(JSON.stringify({ v: SAVE_VERSION, at: 1, game: sim.toSave() })), s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game);
   assert.deepEqual(s2.gus, { day: sim.day, text: a.text }); assert.equal(s2.post.w, 1); assert.equal(s2.offDays, 1); assert.deepEqual(s2.titles, [1]);
   const old = JSON.parse(JSON.stringify(doc)); old.game.gus.day = sim.day - 1; const s3 = new Sim(new Surface(null)); s3.fromSave(migrate(old).game); assert.equal(s3.gus, null, 'yesterday\'s answer is not today\'s');
-  const v4 = JSON.parse(JSON.stringify(doc)); v4.v = 4; for (const k of ['gus', 'post', 'offDays', 'titles', 'dawn']) delete v4.game[k]; const m = migrate(v4); assert.equal(m.v, 5);
+  const v4 = JSON.parse(JSON.stringify(doc)); v4.v = 4; for (const k of ['gus', 'post', 'offDays', 'titles', 'dawn']) delete v4.game[k]; const m = migrate(v4); assert.equal(m.v, SAVE_VERSION);
   const s4 = new Sim(new Surface(null)); s4.fromSave(m.game); assert.equal(s4.gus, null); assert.equal(s4.post, null); assert.equal(s4.offDays, 0); assert.deepEqual(s4.titles, []);
   const bad = JSON.parse(JSON.stringify(doc)); bad.game.post = { season: 1, opp: { id: 'nobody' } }; bad.game.titles = 'many'; const s5 = new Sim(new Surface(null)); s5.fromSave(migrate(bad).game); assert.equal(s5.post, null); assert.deepEqual(s5.titles, []);
 });
 
 test('a save code carries this morning\'s park to another device, and anything else is turned away', async () => {
   const { sim } = fresh(); sim.bucks = 777; sim.upgrades.bunting = true; sim.day = 5; sim.dawn = sim.snapshot(); sim.bucks = 900;
-  const code = await encodeCode(sim.codeState()); assert.match(code, /^GC5\.[zp][A-Za-z0-9_-]+$/); assert.ok(code.length < 4000, `${code.length} characters`);
-  const d = await decodeCode(` ${code.slice(0, 40)}\n${code.slice(40)} `); assert.equal(d.v, 5); assert.equal(d.park.day, 5); assert.equal(d.park.bucks, 777, 'the morning\'s purse, not this afternoon\'s'); assert.equal(d.park.upgrades.bunting, true);
+  const code = await encodeCode(sim.codeState()); assert.match(code, new RegExp(`^GC${SAVE_VERSION}\\.[zp][A-Za-z0-9_-]+$`)); assert.ok(code.length < 4000, `${code.length} characters`);
+  const d = await decodeCode(` ${code.slice(0, 40)}\n${code.slice(40)} `); assert.equal(d.v, SAVE_VERSION); assert.equal(d.park.day, 5); assert.equal(d.park.bucks, 777, 'the morning\'s purse, not this afternoon\'s'); assert.equal(d.park.upgrades.bunting, true);
   for (const bad of ['', 'hello', 'GC4.zAAAAAAAAAA', 'GC9.pAAAAAAAAAA', 'GC5.p' + btoa('{"day":"x"}'), code.slice(0, -6) + '!!!!!!']) assert.equal(await decodeCode(bad), null, bad);
+});
+
+// ---- Phase 5: the drawing table ----------------------------------------------------------------------------------------
+import * as DZ from '../src/design.js';
+import { dateSeed, dailyPrompt } from '../src/sim.js';
+import { DESIGN, DAILY_PROMPTS, UPGRADES as ALL_UPGRADES } from '../src/config.js';
+
+/** A drawing is a design the game can show: known tones, only on outfield grass, and a clean name of the right length. */
+const okDesign = (got) => got && got.cells instanceof Uint8Array && got.cells.length === DZ.COLS * DZ.ROWS && got.cells.every((v, i) => v <= 2 && (!v || DZ.PAINTABLE[i])) && DZ.countCells(got.cells) > 0
+  && typeof got.name === 'string' && got.name.length > 0 && [...got.name].length <= DZ.NAME_MAX && !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(got.name);
+
+test('the drawing table: twice as fine each way, two tones, and ten free stamps plus fifteen sold in packs', () => {
+  assert.equal(DZ.COLS, 64); assert.equal(DZ.ROWS, 38); assert.equal(DZ.CELL, 8);
+  const ids = Object.keys(DZ.STAMPS); assert.ok(ids.length >= 15, `${ids.length} stamps`); assert.equal(ids.filter((id) => DZ.STAMPS[id].pack === 'base').length, 10);
+  for (const id of ids) { const d = DZ.stamp(id), n = DZ.countCells(d); assert.ok(n >= DESIGN.MIN_CELLS, `${id}: ${n} squares`); assert.ok(d.every((v, i) => !v || DZ.PAINTABLE[i]), `${id} stays on the grass`);
+    assert.equal(DZ.hasCross(d), DZ.STAMPS[id].pack === 'show', `${id}: only the showpieces are two-tone`); const pack = DZ.STAMPS[id].pack; if (pack !== 'base') assert.ok(ALL_UPGRADES.some((u) => u.id === DZ.PACK_UPGRADE[pack]), `${id}'s pack is sold`); }
+  // lettering fits as large as it can, and turns away what cannot fit or set
+  assert.ok(DZ.countCells(DZ.letters('HOME')) > DZ.countCells(DZ.letters('GO FOXES')), 'fewer letters, set larger'); assert.ok(DZ.letters('GO FOXES')); assert.equal(DZ.letters('<>{}'), null); assert.equal(DZ.cleanLetters('go\u202efoxes!!!<b>'), 'GOFOXES!');
+  // undo: each change is one step back, oldest dropped past the limit
+  const h = new DZ.History(3), a = DZ.stamp('star'), b = DZ.stamp('moon'); h.push(a, 'Star'); h.push(b, 'Moon'); assert.equal(h.size, 2); assert.deepEqual(h.undo().name, 'Moon'); assert.equal(h.undo().cells[DZ.PAINTABLE.indexOf(1)], a[DZ.PAINTABLE.indexOf(1)]); assert.equal(h.undo(), null);
+  for (let i = 0; i < 5; i++) h.push(a, `n${i}`); assert.equal(h.size, 3); assert.equal(h.undo().name, 'n4');
+  a[0] = 9; h.push(a, 'x'); a[0] = 0; assert.equal(h.undo().cells[0], 9, 'history keeps a copy, not the live drawing');
+});
+
+test('design codes round-trip every stamp, random drawings and lettering, in the save and as share codes', () => {
+  let rnd = 7; const r = () => { rnd = (rnd * 1103515245 + 12345) & 0x7fffffff; return rnd / 0x7fffffff; };
+  const cases = Object.keys(DZ.STAMPS).map((id) => [DZ.stamp(id), DZ.STAMPS[id].name]).concat([[DZ.letters('CLOVERS'), 'Clovers']]);
+  for (let k = 0; k < 40; k++) { const d = DZ.emptyDesign(); for (let i = 0; i < d.length; i++) if (DZ.PAINTABLE[i] && r() < k / 40) d[i] = r() < 0.5 ? 1 : 2; d[DZ.PAINTABLE.indexOf(1)] = 1; cases.push([d, `Random ${k} ✿ \u00fcn\u00ef`]); }
+  let longest = 0;
+  for (const [d, name] of cases) { assert.deepEqual(Array.from(DZ.unpackDesign(DZ.packDesign(d))), Array.from(d)); const code = DZ.shareCode(d, name), got = DZ.readShare(code); longest = Math.max(longest, code.length);
+    assert.match(code, /^GCD1\.[A-Za-z0-9_-]+$/); assert.ok(okDesign(got), name); assert.deepEqual(Array.from(got.cells), Array.from(d)); assert.equal(got.name, name); }
+  assert.ok(longest <= DZ.SHARE_MAX, `the noisiest drawing's code is ${longest} characters`);
+  // a stamp's code is short enough to paste in a message
+  assert.ok(DZ.shareCode(DZ.stamp('clover'), 'Clover').length < 120);
+});
+
+test('share codes are safe to paste: anything that is not exactly a drawing is turned away quietly', () => {
+  const good = DZ.shareCode(DZ.stamp('heart'), 'Heart'), body = good.slice(5), b64 = (bytes) => Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const sum = (bytes) => bytes.reduce((n, x) => (n + x) & 255, 0), make = (bytes) => 'GCD1.' + b64([...bytes, sum(bytes)]);
+  const raw = [...Buffer.from(body.replace(/-/g, '+').replace(/_/g, '/'), 'base64')], runs = raw.slice(2 + raw[1], -1);
+  const hostile = [
+    undefined, null, 0, 1e9, NaN, true, {}, [], [good], { toString: () => good }, Symbol.for ? 'Symbol' : '', '', ' ', '\n\t', 'GCD1', 'GCD1.', 'gcd1.' + body, 'GCD2.' + body, 'GCD1:' + body, 'GC6.' + body,
+    good + '=', good + '!', good.slice(0, -1), good.slice(0, -4), good + 'AAAA', good.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), good.slice(0, 20) + '%' + good.slice(21),
+    'GCD1.' + 'A'.repeat(3000), 'GCD1.' + 'A'.repeat(DZ.SHARE_MAX + 1), 'x'.repeat(1e6), 'GCD1.' + '/'.repeat(40), 'GCD1.' + '+'.repeat(40),
+    '<script>alert(1)</script>', 'GCD1.<img src=x onerror=alert(1)>', 'javascript:alert(1)', '"; DROP TABLE designs; --', '{"__proto__":{"x":1}}', 'GCD1.' + Buffer.from('{"__proto__":1}').toString('base64'),
+    '\u0000GCD1.' + body, 'GCD1.' + body + '\u0000', '\uff27\uff23\uff24\uff11\uff0e' + body, 'GCD1.' + body.replace(/A/g, '\u0391'), '\u202eGCD1.' + body, 'GCD1.' + '\ud800'.repeat(20),
+    make([2, 5, ...Buffer.from('Heart'), ...runs]), make([1, 200, ...Buffer.from('Heart'), ...runs]), make([1, 5, ...Buffer.from('Heart')]), make([1, 0, ...runs.slice(0, -1)]),
+    make([1, 0, ...runs, 0]), make([1, 0, 0xc0 | 63, ...runs]), make([1, 0, ...Array(30).fill(63)]), make([1, 0, ...runs.map((x) => x | 0xc0)]), make([1, 3, 0xff, 0xfe, 0xfd, ...runs]),
+    make([1, 0, ...Array(Math.ceil(1308 / 64)).fill(63).map((x, i, a) => (i === a.length - 1 ? 1308 - 64 * (a.length - 1) - 1 : x))]),   // the right size, but nothing drawn
+  ];
+  for (const h of hostile) { let got; assert.doesNotThrow(() => { got = DZ.readShare(h); }, String(h).slice(0, 40)); assert.equal(got, null, `accepted: ${String(h).slice(0, 60)}`); }
+  // what is accepted: the code itself, however it was pasted (spaces, line breaks, a zero-width joiner from a chat app)
+  for (const ok of [good, ` ${good} `, good.slice(0, 10) + '\n' + good.slice(10), good.slice(0, 7) + '\u200b' + good.slice(7), '\ufeff' + good]) assert.ok(okDesign(DZ.readShare(ok)), JSON.stringify(ok).slice(0, 40));
+  // a name that tries anything is shown as plain text, short, with nothing that turns text around or hides it
+  const sneaky = DZ.readShare(make([1, ...((n) => [n.length, ...n])([...Buffer.from('\u202eevil\u0000\u200b<b>x</b> '.repeat(3))]), ...runs]));
+  assert.ok(okDesign(sneaky)); assert.equal(sneaky.name, 'evil<b>x</b> evil<b>x</b', 'shown as the plain text it is, cut to 24');
+  assert.equal(DZ.readShare(make([1, 0, ...runs])).name, 'A friend\'s design', 'no name: a friendly one');
+  // and any one change to a good code: either turned away, or still exactly a drawing (never a crash, never garbage)
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=+/.!~ ';
+  let rnd = 11; const r = (n) => { rnd = (rnd * 1103515245 + 12345) & 0x7fffffff; return rnd % n; };
+  for (let k = 0; k < 3000; k++) { const at = r(good.length), m = r(3), c = alphabet[r(alphabet.length)], s = m === 0 ? good.slice(0, at) + c + good.slice(at + 1) : m === 1 ? good.slice(0, at) + good.slice(at + 1) : good.slice(0, at) + c + good.slice(at);
+    const got = DZ.readShare(s); assert.ok(got === null || okDesign(got), s); }
+  // saves are held to the same rule: a bad packed drawing loads as an empty pad
+  for (const h of [undefined, 42, 'v2.', 'v2.!!!', 'v2.' + 'A'.repeat(5000), 'AAAA', { length: 3 }]) assert.equal(DZ.countCells(DZ.unpackDesign(h)), 0);
+});
+
+test('a version 5 save draws on the finer grid: the old drawing, each square now four; saved drawings and frames start empty', () => {
+  const { sim } = fresh(); sim.day = 3; const doc = JSON.parse(JSON.stringify({ v: SAVE_VERSION, at: 1, game: sim.toSave() }));
+  const old = Buffer.from(Uint8Array.from({ length: 76 }, (_, i) => (i > 30 && i < 50 ? 0xff : 0))).toString('base64');   // a band of 16 ft squares
+  const v5 = JSON.parse(JSON.stringify(doc)); v5.v = 5; v5.game.design = old; v5.game.mowedDesign = { name: 'Band', cells: 30, by: 'Gus' }; delete v5.game.gallery; delete v5.game.frame;
+  const m = migrate(v5); assert.equal(m.v, SAVE_VERSION); assert.equal(m.from, 5); assert.deepEqual(m.game.gallery, []); assert.equal(m.game.frame, null); assert.equal(m.game.mowedDesign.cells, 120);
+  const s2 = new Sim(new Surface(null)); s2.fromSave(m.game); const up = DZ.unpackLegacy(old); assert.ok(DZ.countCells(up) > 0); assert.deepEqual(Array.from(s2.design), Array.from(up));
+  // each old square is now a 2 x 2 block of the new grid
+  for (let r = 0; r < DZ.ROWS; r += 2) for (let c = 0; c < DZ.COLS; c += 2) { const v = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dc, dr]) => ((r + dr) * DZ.COLS + c + dc)).filter((i) => DZ.PAINTABLE[i]).map((i) => s2.design[i]); assert.ok(v.every((x) => x === v[0]), `block ${c},${r}`); }
+  // hostile saved drawings and frames: what loads is clean, and only as much as the sketchbooks hold
+  const bad = JSON.parse(JSON.stringify(doc)); bad.game.gallery = [...Array(40)].map((_, i) => ({ n: `\u202eDrawing ${i}\u0000`.repeat(3), d: DZ.packDesign(DZ.stamp('star')) })).concat([null, 7, { n: 'x' }, { d: 'v2.' + 'A'.repeat(9000) }]); bad.game.frame = 'gold';
+  const s3 = new Sim(new Surface(null)); s3.fromSave(bad.game); assert.equal(s3.gallery.length, DESIGN.GALLERY); assert.ok(s3.gallery.every((g) => !/[\u202e\u0000]/.test(g.n) && [...g.n].length <= 24)); assert.equal(s3.frame, null, 'a frame not bought is not used');
+});
+
+test('the crew mows any drawing true: lopsided ones, lettering, and both tones', () => {
+  const left = DZ.emptyDesign(); for (let r = 0; r < DZ.ROWS; r++) for (let c = 0; c < DZ.COLS; c++) { const [x, y] = DZ.cellCenter(c, r), i = r * DZ.COLS + c; if (DZ.PAINTABLE[i] && x < -60 && x > -170 && y > 250 && y < 330) left[i] = 1; }
+  for (const [d, name] of [[left, 'Left field'], [DZ.letters('GO'), 'GO'], [DZ.stamp('sunburst'), 'Sunburst'], [DZ.stamp('bat'), 'Bat']]) {
+    const { sim, surface } = fresh(); sim.day = 2; sim.upgrades.tone2 = true; sim.setDesign(d, name); assert.ok(sim.assign('gus', 'mow:outfield', 'design').ok);
+    until(sim, () => !sim.jobs['mow:outfield'], 500); const f = designFidelity(surface, sim.design); assert.ok(f >= 0.95, `${name}: ${f.toFixed(3)} true`); assert.equal(sim.mowedDesign.name, name); }
+  // the cross-cut lies side-on to the light, halfway between the stripes
+  const { sim, surface } = fresh(); sim.day = 2; const d = DZ.stamp('bullseye'); sim.setDesign(d, 'Bullseye'); sim.assign('gus', 'mow:outfield', 'design'); until(sim, () => !sim.jobs['mow:outfield'], 500);
+  const tones = [[], [], []]; for (let q = 0; q < surface.area.length; q += 23) if (surface.area[q] === AR.outfield.id) { const t = DZ.toneAt(d, wx(q % 1240), wy((q / 1240) | 0)); tones[t].push(toneOf(surface.lx[q], surface.ly[q])); }
+  const mean = (a) => a.reduce((n, x) => n + x, 0) / a.length; assert.ok(mean(tones[0]) > 0.75 && mean(tones[1]) < 0.25 && Math.abs(mean(tones[2]) - 0.5) < 0.06, tones.map(mean).map((x) => x.toFixed(2)).join(' / '));
+});
+
+test('a two-tone drawing driven by hand: the deck lays the cross-cut side-on as it goes', () => {
+  const { sim, surface } = fresh(); sim.day = 2; sim.upgrades.tone2 = true; sim.setDesign(DZ.stamp('ball2'), 'Two-tone ball'); assert.ok(sim.startDrive('design').ok);
+  handCutOutfield(sim, surface); sim.refresh(); sim.parkDrive(); assert.ok(designFidelity(surface, sim.design) >= 0.95); assert.equal(sim.mowedDesign && sim.mowedDesign.by, 'You');
+  // big enough for the stars (80 squares, the old minimum on the finer grid)
+  assert.ok(DZ.countCells(sim.design) >= DESIGN.MIN_CELLS);
+});
+
+test('the daily blimp: one prompt and one field a calendar date, the same for everyone; no clock, no season', () => {
+  assert.equal(dateSeed('2026-12-14'), dateSeed('2026-12-14')); assert.notEqual(dateSeed('2026-12-14'), dateSeed('2026-12-15')); assert.equal(dailyPrompt('2026-12-14'), dailyPrompt('2026-12-14'));
+  // every prompt comes round before any repeats, and two days running never share one
+  const seen = new Set(); for (let k = 0; k < DAILY_PROMPTS.length; k++) seen.add(dailyPrompt(new Date(Date.UTC(2027, 0, 1 + k)).toISOString().slice(0, 10))); assert.equal(seen.size, DAILY_PROMPTS.length);
+  for (let k = 0; k < 400; k++) { const a = new Date(Date.UTC(2026, 0, 1 + k)).toISOString().slice(0, 10), b = new Date(Date.UTC(2026, 0, 2 + k)).toISOString().slice(0, 10); assert.notEqual(dailyPrompt(a), dailyPrompt(b)); }
+  assert.equal(dailyPrompt('not a date'), DAILY_PROMPTS[0]);
+  const day = (owned, gallery) => { const surface = new Surface(null), ev = []; const sim = new Sim(surface, (t, d) => ev.push([t, d])); sim.startDaily('2026-12-14', owned, gallery); sim.start(); return { sim, surface, ev }; };
+  const a = day({ mower: true, 'stamps-critters': true, crew3: true, tone2: true }, [{ n: 'Saved', d: DZ.packDesign(DZ.stamp('fox')) }, { n: 'bad', d: 7 }]), b = day({});
+  assert.deepEqual(Array.from(a.surface.rough), Array.from(b.surface.rough), 'the same field for everyone'); assert.equal(a.sim.daily.prompt, dailyPrompt('2026-12-14'));
+  assert.deepEqual(Object.keys(a.sim.upgrades).sort(), ['stamps-critters', 'tone2'], 'only the drawing table comes along: nobody mows faster'); assert.equal(a.sim.workers.length, 2); assert.deepEqual(a.sim.gallery.map((g) => g.n), ['Saved']);
+  const c0 = a.sim.clock; a.sim.setDesign(DZ.stamp('fox'), 'Fox'); assert.ok(a.sim.assign('gus', 'mow:outfield', 'design').ok); until(a.sim, () => a.sim.daily.done, 600);
+  assert.equal(a.sim.clock, c0, 'no clock'); assert.equal(a.sim.mode, 'day', 'no gates'); const done = a.sim.daily.done; assert.ok(done && done.fid >= 0.95 && done.by === 'Gus' && done.secs > 60 && done.secs < 400, JSON.stringify(done));
+  assert.equal(a.ev.filter(([t]) => t === 'daily').length, 1); assert.equal(a.sim.mowedDesign.code, DZ.shareCode(DZ.stamp('fox'), 'Fox'));
+});
+
+test('the drawing table in the shed: cosmetic only, in order, enough to buy through season five', () => {
+  const items = ALL_UPGRADES.filter((u) => u.kind === 'design'), total = items.reduce((n, u) => n + u.cost, 0);
+  assert.ok(items.length >= 10 && total >= 15000, `${items.length} items, ${total} bucks`);
+  const { sim } = fresh(); sim.day = 2; sim.bucks = 1e6; const pace = (s) => JSON.stringify(sim._speeds({ equip: 'rider', pace: 1, id: 'gus' })) + sim.fans() + sim.jobPay('mow:outfield') + sim.gallerySlots(); const p0 = pace();
+  assert.equal(sim.buy('stamps-show'), false, 'the showpieces need the cross-cut first'); assert.equal(sim.buy('gallery2'), false);
+  assert.equal(sim.gallerySlots(), DESIGN.GALLERY); for (const u of items) assert.ok(sim.buy(u.id) || sim.buy(u.needs) && sim.buy(u.id), u.id);
+  assert.equal(sim.gallerySlots(), DESIGN.GALLERY + 16); assert.equal(sim.frame, 'gold', 'a frame bought goes straight on');
+  assert.equal(pace().replace(String(DESIGN.GALLERY + 16), String(DESIGN.GALLERY)), p0, 'nothing in it mows faster, pays more or fills seats');
+  // saved drawings: by name, over a saved one of the same name, until the book is full
+  const { sim: s2 } = fresh(); s2.setDesign(DZ.stamp('star'), 'Star'); assert.ok(s2.saveDesign()); assert.ok(s2.saveDesign('star')); assert.equal(s2.gallery.length, 1);
+  for (const n of ['A', 'B']) { s2.setDesign(DZ.stamp('moon'), n); assert.ok(s2.saveDesign()); } s2.setDesign(DZ.stamp('wave'), 'C'); assert.equal(s2.saveDesign(), false, 'the book is full');
+  assert.ok(s2.loadDesign(0)); assert.equal(s2.designName, 'star'); assert.ok(s2.dropDesign(0)); assert.equal(s2.gallery.length, 2);
+  // a two-tone drawing on a table without the cross-cut comes in as one tone
+  s2.setDesign(DZ.stamp('wave'), 'W'); s2.gallery.push({ n: 'Two', d: DZ.packDesign(DZ.stamp('sunburst')) }); s2.loadDesign(2); assert.equal(DZ.hasCross(s2.design), false); assert.equal(DZ.countCells(s2.design), DZ.countCells(DZ.stamp('sunburst')));
+  s2.setFrame('gold'); assert.equal(s2.frame, null, 'only a frame you own');
 });

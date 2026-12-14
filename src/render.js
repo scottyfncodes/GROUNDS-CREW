@@ -6,7 +6,7 @@ import { PAL, FEEL } from './config.js';
 import { BOUNDS, RES, GW, GH, S2, BASE, FIRST, SECOND, THIRD, MOUND, WALL_H, SHED, NAV, GATE_T, fenceR, foulW, linePt, region, RG, AREAS, clamp, lerp } from './geometry.js';
 import { hash2, wx, wy, toneOf } from './surface.js';
 import { patternLay, SPRINKLERS } from './routes.js';
-import { maskOf, cellAt, PAINTABLE } from './design.js';
+import { toneAt } from './design.js';
 import { GUIDE_AXES } from './drive.js';
 import { ST, isRider } from './sim.js';
 import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawHose, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
@@ -147,7 +147,7 @@ export class Renderer {
         if (!inA(i, j)) continue; const edge = !inA(i - 1, j) || !inA(i + 1, j) || !inA(i, j - 1) || !inA(i, j + 1) || !inA(i - 2, j) || !inA(i + 2, j) || !inA(i, j - 2) || !inA(i, j + 2), o = (j * w + i) * 4; D[o] = 255; D[o + 1] = 248; D[o + 2] = 225; D[o + 3] = edge ? 235 : 38; } });
   }
   previewOverlay(area, pattern) {
-    const S = this.surface, id = AREAS[area].id, dz = pattern === 'design', lay = patternLay(area, pattern, area === 'infield' ? FEEL.PUSH_WIDTH : FEEL.RIDER_WIDTH, dz ? maskOf(this.sim.design) : null);
+    const S = this.surface, id = AREAS[area].id, dz = pattern === 'design', lay = patternLay(area, pattern, area === 'infield' ? FEEL.PUSH_WIDTH : FEEL.RIDER_WIDTH, dz ? ((d) => (x, y) => toneAt(d, x, y))(this.sim.design.slice()) : null);
     const key = `p:${area}:${pattern}${dz ? ':' + this.sim.designV : ''}`; if (dz) for (const k in this.overlays) if (k.startsWith(`p:${area}:design:`) && k !== key) delete this.overlays[k];
     return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== id) continue; const v = lay(wx(i * 2), wy(j * 2)), t = clamp(toneOf(v[0] * 127, v[1] * 127), 0, 1), o = (j * w + i) * 4; D[o] = lerp(30, 215, t); D[o + 1] = lerp(70, 240, t); D[o + 2] = lerp(40, 160, t); D[o + 3] = lerp(80, 105, t); } });
   }
@@ -158,7 +158,9 @@ export class Renderer {
     const dirs = dz ? GUIDE_AXES.classic : GUIDE_AXES[guide], line = (f) => f < 0.035 || f > 0.965, fr = (v) => ((v / W) % 1 + 1) % 1;
     return this.overlay(key, (D, w, h) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const q = (j * 2) * GW + i * 2; if (S.area[q] !== AREAS.outfield.id) continue; const x = wx(i * 2), y = wy(j * 2), o = (j * w + i) * 4;
       // a drawing's guide shows its squares over the lanes, and only its squares once the ground is laid
-      if (dz) { const c = cellAt(x, y); if (c >= 0 && PAINTABLE[c] && design[c]) { const e = cellAt(x + 2, y) !== c || cellAt(x - 2, y) !== c || cellAt(x, y + 2) !== c || cellAt(x, y - 2) !== c; D[o] = 247; D[o + 1] = 243; D[o + 2] = 232; D[o + 3] = e ? 200 : 46; continue; } if (stage === 'trace') continue; }
+      // (outlined where the tone changes, so a shape reads as one shape; the cross-cut squares hatched)
+      if (dz) { const t = toneAt(design, x, y); if (t) { const e = toneAt(design, x + 2, y) !== t || toneAt(design, x - 2, y) !== t || toneAt(design, x, y + 2) !== t || toneAt(design, x, y - 2) !== t;
+        D[o] = 247; D[o + 1] = 243; D[o + 2] = 232; D[o + 3] = e ? 200 : t === 2 ? (((x + y) / 4) & 1 ? 90 : 14) : 46; continue; } if (stage === 'trace') continue; }
       let on = false;
       if (guide === 'arcs') { const r = Math.hypot(x, y); on = line(fr(r)) && (Math.floor(Math.atan2(x, y) * r / 7) & 1) === 0; }
       else for (const d of dirs || []) { const u = x * -d[1] + y * d[0], v = x * d[0] + y * d[1]; if (line(fr(u)) && (Math.floor(v / 7) & 1) === 0) { on = true; break; } }
@@ -374,7 +376,10 @@ export class Renderer {
         g.fillStyle = '#1d3a2e'; g.fillRect(bx, by, bw, bh); g.strokeStyle = PAL.vintageCream; g.lineWidth = Math.max(1, 1.4 * s); g.strokeRect(bx + 1.5 * s, by + 1.5 * s, bw - 3 * s, bh - 3 * s);
         g.fillStyle = PAL.fadedNavy; g.fillRect(bx, by - (vid + 9) * s, bw, 9 * s); g.fillStyle = PAL.vintageCream; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${Math.max(5, 7 * s)}px "Alfa Slab One", serif`; g.fillText('CLOVERFIELD PARK', bx + bw / 2, by - (vid + 4.3) * s);
         g.fillStyle = on ? '#ffd98a' : 'rgba(241,230,207,.82)'; g.font = `600 ${Math.max(8, 17 * s)}px "Barlow Condensed", sans-serif`;
-        const hs = gd ? gd.board.home : 0, as = gd ? gd.board.away : 0; g.textAlign = 'left'; g.fillText('CLOVERS', bx + 9 * s, by + 14.5 * s); g.fillText(sim.opponent().short.toUpperCase(), bx + 9 * s, by + 34 * s); g.textAlign = 'right'; g.fillText(String(hs), bx + bw - 10 * s, by + 14.5 * s); g.fillText(String(as), bx + bw - 10 * s, by + 34 * s);
+        // the daily blimp plays nobody: the board says what today is
+        const hs = gd ? gd.board.home : 0, as = gd ? gd.board.away : 0, dl = sim.daily, mon = dl ? ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][+dl.date.slice(5, 7) - 1] : '';
+        g.textAlign = 'left'; g.fillText(dl ? 'BLIMP DAY' : 'CLOVERS', bx + 9 * s, by + 14.5 * s); g.fillText(dl ? `${mon} ${+dl.date.slice(8)}` : sim.opponent().short.toUpperCase(), bx + 9 * s, by + 34 * s);
+        if (!dl) { g.textAlign = 'right'; g.fillText(String(hs), bx + bw - 10 * s, by + 14.5 * s); g.fillText(String(as), bx + bw - 10 * s, by + 34 * s); }
         g.fillStyle = 'rgba(241,230,207,.35)'; g.fillRect(bx + 8 * s, by + 23.6 * s, bw - 16 * s, Math.max(1, 0.8 * s)); break; }
       case 'flag': { const x = X(o.x), top = Y(o.y, 56); g.fillStyle = PAL.warmCharcoal; g.fillRect(x - 0.6 * s, top, 1.2 * s, 56 * s); for (let i = 0; i < 5; i++) { const wv = this.reduced ? 0 : Math.sin(t * 3.4 - i * 0.9) * (0.5 + i * 0.35) * s; g.fillStyle = i < 2 ? PAL.brickRed : i < 4 ? PAL.vintageCream : PAL.brickRed; g.fillRect(x + (0.6 + i * 3.4) * s, top + wv + i * 0.3 * s, 3.5 * s, 9 * s - i * 0.6 * s); } break; }
       case 'tower': { const x = X(o.x), on = this.lamps >= (o.i + 1) / 4 - 0.01; g.fillStyle = PAL.warmCharcoal; g.fillRect(x - s, Y(o.y, 78), 2 * s, 78 * s); g.fillRect(x - 3 * s, Y(o.y, 3), 6 * s, 3 * s);

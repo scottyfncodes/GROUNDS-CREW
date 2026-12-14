@@ -92,8 +92,8 @@ export class Surface {
    * Lay the blades of one texel: a new pass blends with what an earlier pass today left (a crossing pass makes a
    * checkerboard), once, however many times the pass touches it. Grass that has grown back forgets yesterday.
    */
-  _lay(q, vx, vy, mag, serial) {
-    if (this.stamp[q] !== serial) { const keep = this.rough[q] < 40 && this.stamp[q] !== 0; this.bx[q] = keep ? this.lx[q] : 0; this.by[q] = keep ? this.ly[q] : 0; this.stamp[q] = serial; }
+  _lay(q, vx, vy, mag, serial, blend = true) {
+    if (this.stamp[q] !== serial) { const keep = blend && this.rough[q] < 40 && this.stamp[q] !== 0; this.bx[q] = keep ? this.lx[q] : 0; this.by[q] = keep ? this.ly[q] : 0; this.stamp[q] = serial; }
     let x = vx + (this.bx[q] / 127) * LAY.KEEP, y = vy + (this.by[q] / 127) * LAY.KEEP; const m = Math.hypot(x, y) || 1; x /= m; y /= m;
     this.lx[q] = Math.round(x * mag * 127); this.ly[q] = Math.round(y * mag * 127);
   }
@@ -137,14 +137,15 @@ export class Surface {
    * heading (ux, uy). Blades lie the way it is travelling. `ok(q, x, y)` says whether the blades are down there.
    * Returns how many texels were cut and how many of those were long grass (the sound of the blade working). `lay`, when
    * given, is the way the blades are laid instead, whichever way the mower goes: a direction, or one for each point (x, y)
-   * (a drawing's guide: its squares dark, toward home plate, and the ground round them light).
+   * (a drawing's guide: its squares dark, toward home plate, and the ground round them light). A lay for each point is
+   * laid as it is, not blended with the cut before it, so going back over a drawing never smudges it.
    */
   cutStrip(cx, cy, ux, uy, a0, a1, half, mag, serial, ok, lay = null) {
     const px = -uy, py = ux, { rough } = this, xs = [], ys = [];
     for (const a of [a0, a1]) for (const s of [-half, half]) { xs.push(cx + ux * a + px * s); ys.push(cy + uy * a + py * s); }
     const [i0, j0, i1, j1] = this._box(xs, ys); let cut = 0, fresh = 0;
     for (let j = j0; j <= j1; j++) { const y = wy(j); for (let i = i0; i <= i1; i++) { const q = j * GW + i, x = wx(i), rx = x - cx, ry = y - cy, a = rx * ux + ry * uy, s = rx * px + ry * py;
-      if (a < a0 || a > a1 || s < -half || s > half || !ok(q, x, y)) continue; if (rough[q] > 60) fresh++; const L = typeof lay === 'function' ? lay(x, y) : lay; this._lay(q, L ? L[0] : ux, L ? L[1] : uy, mag, serial); rough[q] = 0; this.dir[q] = 1; cut++; } }
+      if (a < a0 || a > a1 || s < -half || s > half || !ok(q, x, y)) continue; if (rough[q] > 60) fresh++; const L = typeof lay === 'function' ? lay(x, y) : lay; this._lay(q, L ? L[0] : ux, L ? L[1] : uy, mag, serial, typeof lay !== 'function'); rough[q] = 0; this.dir[q] = 1; cut++; } }
     if (cut) this._mark(i0, j0, i1, j1); return { cut, fresh };
   }
   /** Roll a finished stripe in: every texel the pass laid gets the deeper lay of a true stripe. */

@@ -152,7 +152,35 @@ export const UPGRADES = [
   { id: 'master-frankie', kind: 'crew', who: 'frankie', needs: 'train-frankie', name: 'Mastery: Frankie', cost: 700, blurb: 'Frankie drags another 15% faster: the whole skin without lifting the mat.' },
   { id: 'master-pearl', kind: 'crew', who: 'pearl', needs: 'train-pearl', name: 'Mastery: Pearl', cost: 700, blurb: 'Pearl lines and rakes another 15% faster. The umpires notice.' },
   { id: 'upperdeck', kind: 'park', needs: 'scoreboard', name: 'Upper deck', cost: 3500, blurb: 'A second deck over the grandstand: 1,500 more fans. +50 at the gate.' },
+  // the drawing table: for looks alone, and what the bucks are for once the park is built (priced to last through season five)
+  { id: 'tone2', kind: 'design', name: 'Cross-cut', cost: 1200, blurb: 'A second shade: squares mown across the lanes, halfway between light and dark.' },
+  { id: 'stamps-ballpark', kind: 'design', name: 'Ballpark stamps', cost: 900, blurb: 'A glove, a ball cap, a trophy, a ticket and a hot dog.' },
+  { id: 'stamps-critters', kind: 'design', name: 'Critter stamps', cost: 1400, blurb: 'A fox, a swallow, a fish, a paw print and a turtle.' },
+  { id: 'letters', kind: 'design', name: 'Letter kit', cost: 2000, blurb: 'Spell it out: up to eight letters, set as big as the outfield allows.' },
+  { id: 'stamps-show', kind: 'design', needs: 'tone2', name: 'Showpiece stamps', cost: 2600, blurb: 'Two-tone: a seamed ball, a sunburst, a bullseye, a crest and a clover crest.' },
+  { id: 'gallery1', kind: 'design', slots: 4, name: 'Sketchbook', cost: 600, blurb: 'Room for four more saved drawings.' },
+  { id: 'gallery2', kind: 'design', slots: 4, needs: 'gallery1', name: 'Bigger sketchbook', cost: 1200, blurb: 'Four more.' },
+  { id: 'gallery3', kind: 'design', slots: 8, needs: 'gallery2', name: 'Design archive', cost: 2000, blurb: 'Eight more, in a proper cabinet in the shed.' },
+  { id: 'frame-ticket', kind: 'design', frame: 'ticket', name: 'Postcard frame: Ticket stub', cost: 700, blurb: 'Your postcards printed as a ticket, perforations and all.' },
+  { id: 'frame-night', kind: 'design', frame: 'night', name: 'Postcard frame: Night game', cost: 1000, blurb: 'Navy and floodlights round the field.' },
+  { id: 'frame-pennant', kind: 'design', frame: 'pennant', name: 'Postcard frame: Pennant', cost: 1400, blurb: 'A string of pennants across the top.' },
+  { id: 'frame-gold', kind: 'design', frame: 'gold', name: 'Postcard frame: Gold leaf', cost: 3000, blurb: 'A brass border fit for a champion\'s wall.' },
 ];
+/**
+ * The daily blimp: one prompt a calendar date, the same for every player. The list is walked with a stride that shares no
+ * factor with its length, so every prompt comes round before any repeats.
+ */
+export const DAILY_PROMPTS = [
+  'Something with wings', 'A lucky charm', 'Your initials', 'Something round', 'A ballpark snack', 'An animal you would want as a mascot',
+  'Today\'s weather', 'A number that matters to you', 'Something from the sea', 'A flower', 'Something that shines', 'A face',
+  'A heart for someone in the stands', 'Something fast', 'A shape with exactly four corners', 'What you had for breakfast', 'A word of three letters',
+  'Something you would find in a garden shed', 'A night sky', 'The home team\'s new logo', 'Something with stripes of its own', 'A tree',
+  'Something that makes a noise', 'A secret message for the blimp', 'Something small, drawn big', 'An arrow pointing somewhere', 'A boat',
+  'Something sweet', 'A pattern that repeats', 'Something only a groundskeeper would draw', 'A bird\'s eye view of a bird',
+];
+export const DAILY_STRIDE = 7;
+/** Drawing: the stars count a drawing of at least MIN_CELLS squares (a quarter the field's 8 ft squares); GALLERY saved drawings to start. */
+export const DESIGN = { MIN_CELLS: 80, GALLERY: 3 };
 export const CHARM = { bunting: 10, flowers: 10, ivy: 15 };
 /** The park's tiers: fans in the stands (the gate row says so) and what each adds at the gate. */
 export const TIERS = { base: 1200, bleachers: { fans: 600, gate: 20 }, scoreboard: { fans: 300, gate: 30 }, upperdeck: { fans: 1500, gate: 50 } };
@@ -247,4 +275,6 @@ export const PATTERNS = [
 export const REQUESTABLE = ['classic', 'diagonal'];   // a special request only asks for a cut that fits in a day (a checkerboard is two full cuts)
 
 export const SAVE_KEY = 'grounds-crew-save';
-export const SAVE_VERSION = 5;
+export const DAILY_KEY = 'grounds-crew-daily';   // the daily blimp's result for the day, and the run of days in a row
+export const GAME_URL = 'grounds-crew.vercel.app';   // printed on the postcard, so whoever gets one can find the park
+export const SAVE_VERSION = 6;

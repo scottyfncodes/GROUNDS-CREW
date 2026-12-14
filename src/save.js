@@ -1,5 +1,6 @@
 // Saving: one versioned JSON document in localStorage. A save that cannot be read is set aside, never trusted.
-import { SAVE_KEY, SAVE_VERSION } from './config.js';
+import { SAVE_KEY, SAVE_VERSION, DAILY_KEY } from './config.js';
+import { packDesign, unpackLegacy } from './design.js';
 
 const SETTINGS_KEY = SAVE_KEY + '-settings';
 const store = () => { try { return window.localStorage; } catch { return null; } };
@@ -24,6 +25,9 @@ export function loadSave() {
  * (`post`), the days series have taken (`offDays`, so the schedule picks up after one) and the titles won. A v4 save is
  * mid-season with none of them. Upgrades it owns stay owned at what they cost then; a save with the Better Mower finds the
  * old red rider still in the yard (the second mower comes with the upgrade, so there is nothing to store).
+ * v5 → v6: the drawing table. Designs are drawn on 8 ft squares, twice as fine each way, in up to two tones: an old one-bit
+ * drawing on 16 ft squares becomes the same drawing, each square now four (and a mown drawing's count four times as many).
+ * Saved drawings (`gallery`) and the postcard frame (`frame`) start empty.
  */
 export function migrate(doc) {
   if (!doc || typeof doc !== 'object' || !doc.game || typeof doc.game !== 'object' || !doc.game.field) return null;
@@ -32,10 +36,31 @@ export function migrate(doc) {
   if (v === 2) { game.clock = game.light === 'afternoon' ? 12 * 60 : 8 * 60; game.watered = 0; game.facts = {}; v = 3; }
   if (v === 3) { game.lastNight = null; v = 4; }
   if (v === 4) { game.gus = null; game.post = null; game.offDays = 0; game.titles = []; v = 5; }
+  if (v === 5) { game.design = packDesign(unpackLegacy(game.design)); if (game.mowedDesign && Number.isFinite(game.mowedDesign.cells)) game.mowedDesign = { ...game.mowedDesign, cells: game.mowedDesign.cells * 4 };
+    game.gallery = []; game.frame = null; v = 6; }
   if (v !== SAVE_VERSION) return null;
   return { v, from, at: doc.at, game };
 }
 export function writeSave(game) { const ls = store(); if (!ls) return false; try { ls.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, at: Date.now(), game })); return true; } catch { return false; } }
+/**
+ * The daily blimp, kept apart from the park: the date it was last mown, the best of that date (truest, then quickest), and
+ * how many days in a row it has been done. Read back with every field checked, as a save is.
+ */
+const dayBefore = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); if (!m) return ''; const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] - 1)); return t.toISOString().slice(0, 10); };
+export function loadDaily() {
+  const none = { last: null, streak: 0, best: null }, ls = store(); if (!ls) return none;
+  try { const d = JSON.parse(ls.getItem(DAILY_KEY) || 'null'); if (!d || typeof d !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(d.last)) return none; const b = d.best;
+    return { last: d.last, streak: Math.max(1, Math.min(9999, Math.floor(Number(d.streak)) || 1)), best: b && typeof b === 'object' && Number.isFinite(b.fid) && Number.isFinite(b.secs) ? { fid: Math.max(0, Math.min(1, b.fid)), secs: Math.max(0, Math.min(86400, Math.round(b.secs))), name: String(b.name || '').slice(0, 24), by: String(b.by || '').slice(0, 24) } : null }; }
+  catch { return none; }
+}
+/** Record a daily blimp done on `date`; returns what is kept (with `better`: this one beat the day's best). */
+export function recordDaily(date, done) {
+  const d = loadDaily(), same = d.last === date, streak = same ? d.streak : d.last === dayBefore(date) ? d.streak + 1 : 1;
+  const better = !same || !d.best || done.fid > d.best.fid + 0.005 || (Math.abs(done.fid - d.best.fid) <= 0.005 && done.secs < d.best.secs);
+  const out = { last: date, streak, best: better ? { fid: done.fid, secs: done.secs, name: done.name, by: done.by } : d.best };
+  const ls = store(); if (ls) try { ls.setItem(DAILY_KEY, JSON.stringify(out)); } catch { /* not kept */ }
+  return { ...out, better };
+}
 export function clearSave() { const ls = store(); if (ls) try { ls.removeItem(SAVE_KEY); } catch { /* nothing to clear */ } }
 export function loadSettings() { const d = { volume: 0.7, muted: false, director: true, steer: 'under' }; const ls = store(); if (!ls) return d; try { const s = JSON.parse(ls.getItem(SETTINGS_KEY) || '{}'); return { volume: Number.isFinite(s.volume) ? Math.min(1, Math.max(0, s.volume)) : d.volume, muted: s.muted === true, director: s.director !== false, steer: s.steer === 'on' ? 'on' : 'under' }; } catch { return d; } }
 export function writeSettings(s) { const ls = store(); if (ls) try { ls.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* not saved */ } }

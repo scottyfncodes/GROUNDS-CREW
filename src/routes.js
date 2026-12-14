@@ -53,29 +53,38 @@ function link(segs) {
   return out;
 }
 
-/** The design pass: back down each lane that crosses the design, blades down only over the painted spans. */
-function designPass(inArea, mask, W, from) {
-  const lanes = [];
+/**
+ * A design pass: back over each lane that crosses one tone of the drawing, blades down only over its squares. The dark
+ * squares are mown back down the lanes the other way; the cross-cut squares are mown across them, side-on to the light.
+ * Lanes are numbered as lanePass and the surface number them, so each segment cuts the lane it drives.
+ */
+function designPass(inArea, mask, W, from, dir = [0, 1], tone = 1) {
+  const [dx, dy] = dir, px = -dy, py = dx, at = (u, v) => [u * px + v * dx, u * py + v * dy], lanes = [];
   for (let k = -30; k <= 30; k++) { const spans = []; let start = null;
-    for (let v = -100; v <= 470; v += 2) { let hit = false; for (const o of [-0.4, -0.15, 0.15, 0.4]) { const x = (k + 0.5 + o) * W; if (inArea(x, v) && mask(x, v)) { hit = true; break; } }
+    for (let v = -470; v <= 470; v += 2) { let hit = false; for (const o of [-0.4, -0.15, 0.15, 0.4]) { const [x, y] = at((k + 0.5 + o) * W, v); if (inArea(x, y) && mask(x, y)) { hit = true; break; } }
       if (hit && start === null) start = v; else if (!hit && start !== null) { spans.push([start - 2, v]); start = null; } }
     if (spans.length) lanes.push({ k, spans }); }
-  const segs = []; let up = false, pos = from;
-  if (lanes.length && Math.abs(lanes[0].k * W - pos[0]) > Math.abs(lanes[lanes.length - 1].k * W - pos[0])) lanes.reverse();
-  for (const lane of lanes) { const x = (lane.k + 0.5) * W, spans = up ? lane.spans : [...lane.spans].reverse();
-    spans.forEach((sp, n) => { const a = up ? sp[0] : sp[1], b = up ? sp[1] : sp[0]; segs.push({ a: [x, a], b: [x, b], work: true, k: lane.k, dir: [0, 1], W, pass: 3, endOfLane: n === spans.length - 1 }); });
+  const segs = []; let up = false;
+  if (lanes.length && dist(at((lanes[0].k + 0.5) * W, lanes[0].spans[0][0]), from) > dist(at((lanes[lanes.length - 1].k + 0.5) * W, lanes[lanes.length - 1].spans[0][0]), from)) lanes.reverse();
+  for (const lane of lanes) { const u = (lane.k + 0.5) * W, spans = up ? lane.spans : [...lane.spans].reverse();
+    spans.forEach((sp, n) => { const a = up ? sp[0] : sp[1], b = up ? sp[1] : sp[0]; segs.push({ a: at(u, a), b: at(u, b), work: true, k: lane.k, dir, W, pass: 3, tone, endOfLane: n === spans.length - 1 }); });
     up = !up; }
   return segs;
 }
+/** The way the cross-cut squares are mown: across the outfield, so the blades lie side-on to the light. */
+export const CROSS_DIR = [1, 0];
 
 /**
  * How a pattern lays every point of an area once the crew is done: a unit lay vector. Lanes alternate light and
- * dark; a second set of passes blends over the first (a checkerboard); arcs alternate; a design lies dark where drawn.
+ * dark; a second set of passes blends over the first (a checkerboard); arcs alternate; a design lies dark where drawn
+ * (side-on where cross-cut). `design` answers the drawing's tone at a point: 0, 1 dark, 2 cross-cut.
  * Used for the tidy-up at the end of a job and for the preview, so both match what the passes themselves leave.
  */
 export function patternLay(areaKey, pattern, W, design = null) {
   const L = LAY.LIGHT_DIR, up = [0, 1];
-  if (pattern === 'design' && design) { const lt = lightOf(up), dk = darkOf(up); return (x, y) => (design(x, y) ? dk : lt); }
+  // a design lies dark where drawn dark, and where cross-cut, side-on to the light: a crossing pass over the light ground
+  if (pattern === 'design' && design) { const lt = lightOf(up), dk = darkOf(up), xc = darkOf(CROSS_DIR), cx = xc[0] + lt[0] * LAY.CREW * LAY.KEEP, cy = xc[1] + lt[1] * LAY.CREW * LAY.KEEP, cm = Math.hypot(cx, cy), cr = [cx / cm, cy / cm];
+    return (x, y) => { const t = design(x, y); return t === 2 ? cr : t ? dk : lt; }; }
   const lane = (dir) => { const lt = lightOf(dir), dk = darkOf(dir); return (x, y) => (Math.floor((x * -dir[1] + y * dir[0]) / W) & 1 ? lt : dk); };
   if (areaKey === 'foul') { const pl = lane([-S2, S2]), pr = lane([S2, S2]); return (x, y) => (x < 0 ? pl(x, y) : pr(x, y)); }
   if (pattern === 'arcs') return (x, y) => (Math.floor(Math.hypot(x, y) / W) & 1 ? [L[0], L[1]] : [-L[0], -L[1]]);
@@ -100,7 +109,9 @@ export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null, 
     // the crew's design: a solid ground, every lane mown up and down and laid light, then back over the drawing's squares
     // (finishing one you started, just those not traced yet) to lay them dark
     const inArea = (x, y) => areaAt(x, y) === areaKey, base = mark(lanePass((x, y) => inArea(x, y) && long(x, y), [0, 1], W, 4, from));
-    segs = base.concat(mark(designPass(need ? (x, y) => inArea(x, y) && need.untraced(x, y) : inArea, design, W, base.length ? base[base.length - 1].b : from), false));
+    const where = need ? (x, y) => inArea(x, y) && need.untraced(x, y) : inArea, dark = mark(designPass(where, (x, y) => design(x, y) === 1, W, base.length ? base[base.length - 1].b : from), false);
+    const last = dark.length ? dark[dark.length - 1].b : base.length ? base[base.length - 1].b : from;
+    segs = base.concat(dark, mark(designPass(where, (x, y) => design(x, y) === 2, W, last, CROSS_DIR, 2), false));
   } else if (pattern === 'arcs') {
     segs = mark(arcPass((x, y) => areaAt(x, y) === areaKey && long(x, y), W, from));
   } else {
