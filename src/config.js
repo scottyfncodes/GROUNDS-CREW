@@ -85,6 +85,7 @@ export const DAY = {
   RATE: 3,                     // clock minutes per simulation second at 1×: a 6 PM day is 200 s
   WARN: 60,                    // this long before the gates, someone says so
   EARLY_STEP: 30, EARLY_PAY: 5, EARLY_MAX: 20,   // gates opened early on a ready field: 5 per half hour, up to 20
+  FIRST_GAME: 120,             // a doubleheader: clock minutes the afternoon exhibition takes
   BETWEEN: 120,                // a doubleheader: clock minutes from the first final to the second game's gates (time for one touch-up)
   TOUCHUP: 0.03,               // a cool night grows this share of the usual overnight growth: only the worn patches need a mower
 };
@@ -118,7 +119,7 @@ export const BLIMP = [0, 0, 15, 30];   // bucks for one, two and three stars
 /** The blimp's stars (field score, card-weighted): three wants a showpiece on a near-perfect field, two a good field. */
 export const STARS = { THREE: 0.975, DRAWING: 0.95, TWO: 0.88, SHOWPIECE: 0.85 };
 export const HAND_BONUS = 30;          // the most a hand-cut outfield adds at the gate, scaled by how true the lines are
-export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'drag:skin': 25, 'rake:mound': 10, 'chalk:lines': 20, 'water:grass': 15, gate: 30, craft: 70 };
+export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'drag:skin': 25, 'rake:mound': 10, 'chalk:lines': 20, 'water:grass': 15, gate: 30, craft: 90, craftFrom: 0.7 };   // craftsmanship: nothing at a 70% field, the full 90 at 100%
 export const LIGHT_WORK = 0.4;          // a job with little to do (a touch-up) pays at least this share of the full rate
 
 export const UPGRADES = [

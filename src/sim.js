@@ -87,7 +87,9 @@ export class Sim {
   /** The light at this time of day: morning, then afternoon, then golden toward six. Weights add up to one. */
   sunMix() { const m = this.clock, mo = 1 - smooth(9.5 * 60, 12 * 60, m), go = smooth(16 * 60, 17.75 * 60, m); return { morning: mo, afternoon: Math.max(0, 1 - mo - go), golden: go, night: 0 }; }
   /** How much a job pays today: the full rate for a full job, less when the morning left little to do (a touch-up). */
-  jobPay(key) { const area = JOBS[key] && JOBS[key].area, m = this.morning && this.morning[area]; if (m == null || area === 'grass') return PAY[key]; const f = Math.min(1, Math.max(LIGHT_WORK, (0.97 - m) / 0.25)); return Math.round(PAY[key] * f / 5) * 5; }
+  /** A job's pay: the full rate for a part that needed it (a touch-up pays less), times what that part counts for tonight. */
+  jobPay(key) { const area = JOBS[key] && JOBS[key].area, m = this.morning && this.morning[area], w = (this.card.weights || {})[area] || 1; if (m == null || area === 'grass') return PAY[key];
+    const f = Math.min(1, Math.max(LIGHT_WORK, (0.97 - m) / 0.25)); return Math.max(5, Math.round(PAY[key] * f * w / 5) * 5); }
   charm() { let c = 0; for (const k in CHARM) if (this.upgrades[k]) c += CHARM[k]; return c; }
   /** Who the Clovers are playing right now: a doubleheader's first game is an exhibition with another club. */
   opponent() { return this.gameday && this.gameday.part === 1 ? this.card.guest : this.card.opp; }

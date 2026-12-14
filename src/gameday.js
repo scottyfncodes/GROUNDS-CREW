@@ -142,10 +142,10 @@ export class GameDay {
   finish() {
     if (this.done) return; this.done = true; const sim = this.sim, card = this.card;
     // a doubleheader's first game: the exhibition's gate is paid, the score kept for the summary, then back to work
-    if (this.part === 1) { const pay = PAY.gate; sim.bucks += pay; this.phase = 'over'; this.caption = ''; sim.betweenGames({ home: this.final.home, away: this.final.away, win: this.final.home > this.final.away, end: sim.gate + 120, field: this.field, paid: pay }); return; }
+    if (this.part === 1) { const pay = PAY.gate; sim.bucks += pay; this.phase = 'over'; this.caption = ''; sim.betweenGames({ home: this.final.home, away: this.final.away, win: this.final.home > this.final.away, end: sim.gate + DAY.FIRST_GAME, field: this.field, paid: pay }); return; }
     this.board.on = true; this.board.home = this.final.home; this.board.away = this.final.away; this.lights = 1; this.crowd = this.crowdTarget = 0.9; sim.light = 'night';
     const parched = card.event === 'heat' && sim.watered < 1, cf = parched ? this.field * 0.85 : this.field;
-    let craft = Math.round(cf * PAY.craft / 5) * 5; const win = this.final.home > this.final.away; if (win) { sim.record.w++; sim.season.w++; } else { sim.record.l++; sim.season.l++; }
+    let craft = Math.round(Math.max(0, (cf - PAY.craftFrom) / (1 - PAY.craftFrom)) * PAY.craft / 5) * 5; const win = this.final.home > this.final.away; if (win) { sim.record.w++; sim.season.w++; } else { sim.record.l++; sim.season.l++; }
     const dh = sim.dh, rows = [{ label: 'Jobs done today', v: sim.earned }];
     if (dh) rows.push({ label: `Exhibition gate · ${dh.win ? 'won' : 'lost'} ${Math.max(dh.home, dh.away)}–${Math.min(dh.home, dh.away)} vs ${card.guest.short}`, v: dh.paid });
     rows.push({ label: dh ? 'Gate, game two' : 'Gate', v: PAY.gate });

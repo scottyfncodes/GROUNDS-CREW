@@ -66,7 +66,7 @@ test('a full day: gates, game, summary, next morning with new wear, upgrades, sa
   assert.equal(sim.gateCheck().unfinished, false); assert.ok(sim.openGates()); assert.equal(sim.mode, 'gameday');
   until(sim, () => sim.gameday.lights >= 1, 60); assert.equal(sim.light, 'night');
   const t = until(sim, () => sim.mode === 'summary', 120); assert.ok(t < 90, `vignette ${t}s`);
-  assert.ok(sim.summary.total >= 100); assert.equal(sim.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v, 70);
+  assert.ok(sim.summary.total >= 100); assert.equal(sim.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v, PAY.craft, 'a perfect field earns the full craftsmanship pay');
   assert.ok(sim.buy('mower') && sim.buy('crew3')); assert.equal(sim.workers.length, 3); assert.equal(sim.buy('mower'), false);
   assert.ok(sim.nextDay()); assert.equal(sim.day, 2); const c = sim.refresh(); assert.ok(c.field > 0.2 && c.field < 0.5, `a night undoes most of a day: morning field ${c.field}`);
   const saved = JSON.parse(JSON.stringify(sim.toSave())); const s2 = new Surface(null), sim2 = new Sim(s2); sim2.fromSave(saved);
@@ -528,4 +528,14 @@ test('Gus gives advice only when asked: which jobs first and which to leave, in 
   const { sim } = toDay(7, { clock: true }); const a = sim.advice(); assert.equal(sim.card.event, 'inspector'); assert.equal(a.who, 'Gus');
   assert.match(a.text, /the mound and the chalk first/); assert.match(a.text, /Leave the foul grass for last/);
   sim.surface.finishAll(); sim.refresh(); sim._todo = null; assert.match(sim.advice().text, /Nothing left but the gates/);
+});
+
+test('what a decision is worth: a job pays what its part counts for tonight, and craftsmanship pays for the field', () => {
+  const { sim } = toDay(7, { clock: true }); assert.equal(sim.card.event, 'inspector');   // the mound and the lines count double, the foul grass barely
+  const base = (key) => { const w = sim.card.weights; sim.card.weights = {}; const v = sim.jobPay(key); sim.card.weights = w; return v; };
+  assert.equal(sim.jobPay('chalk:lines'), Math.max(5, Math.round(base('chalk:lines') * FIELD.DOUBLE / 5) * 5)); assert.ok(sim.jobPay('rake:mound') > base('rake:mound'));
+  assert.equal(sim.jobPay('mow:foul'), 5, 'the part that barely counts pays a token'); assert.equal(sim.jobPay('drag:skin'), base('drag:skin'));
+  // craftsmanship: nothing at PAY.craftFrom, the full rate on a perfect field, so four points of field are worth a job
+  const craft = (f) => { const { sim: s, surface } = fresh(); surface.finishAll(); s.refresh(); s.openGates(); const gd = s.gameday; gd.field = f; gd.skip(); return s.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v; };
+  assert.equal(craft(PAY.craftFrom), 0); assert.equal(craft(1), PAY.craft); assert.ok(craft(0.94) - craft(0.9) >= 10, `${craft(0.94)} vs ${craft(0.9)}`);
 });
