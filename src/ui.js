@@ -1,9 +1,9 @@
 // The interface: a compact top bar, a bottom bar, one small sheet at a time. The stadium stays the subject.
-import { UPGRADES, PATTERNS, PAY, SEASON_GAMES, EVENTS, DAY, SKILL } from './config.js';
+import { UPGRADES, PATTERNS, PAY, SEASON_GAMES, EVENTS, DAY, SKILL, PAL, SAVE_VERSION, DESIGN } from './config.js';
 import { clockText, seasonNews } from './season.js';
 import { AREAS } from './geometry.js';
-import { JOBS, JOB_OF_AREA, ST, isRider, SPLIT_GUIDE } from './sim.js';
-import { STAMPS, stamp, emptyDesign, countCells, PAINTABLE, COLS, ROWS, cellCenter } from './design.js';
+import { JOBS, JOB_OF_AREA, ST, isRider, SPLIT_GUIDE, localDate, dailyPrompt } from './sim.js';
+import { STAMPS, stamp, emptyDesign, countCells, PAINTABLE, COLS, ROWS, cellCenter, History, letters, cleanLetters, shareCode, readShare, unpackDesign, flatten, LETTERS_MAX, NAME_MAX } from './design.js';
 import { region, RG } from './geometry.js';
 import { makePostcard, sharePostcard } from './postcard.js';
 
@@ -11,6 +11,17 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const X = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15"/></svg>';
 const gem = '<i class="gem" aria-hidden="true"></i>';
+const UNDO = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4L3 8l4 4"/><path d="M3 8h8.5a5 5 0 0 1 0 10H8"/></svg>';
+/** The drawing pad: canvas pixels a square (the canvas is scaled to the sheet), the most it zooms, and the brushes in squares. */
+const PADZ = 10, PAD_MAX = 6, BRUSH = { 1: 'Fine', 2: 'Medium', 4: 'Broad' };
+/** The pad's colours, all from the park's palette: the light ground (a 16 ft checker to count by), dark, cross-cut. */
+const TONE = [null, PAL.deepEmerald, PAL.cutDark];
+/** A drawing in miniature, one pixel a square, for the stamp tiles and the saved drawings. */
+function thumb(cv, d) {
+  const g = cv.getContext('2d'), im = g.createImageData(COLS, ROWS), hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), on = [null, hex(PAL.deepEmerald), hex(PAL.cutDark)], off = hex(PAL.sunlit);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) { const i = r * COLS + c; if (!PAINTABLE[i]) continue; const o = ((ROWS - 1 - r) * COLS + c) * 4, col = on[d[i]] || off; im.data[o] = col[0]; im.data[o + 1] = col[1]; im.data[o + 2] = col[2]; im.data[o + 3] = 255; }
+  g.putImageData(im, 0, 0);
+}
 const word = (kind, c) => (c >= 0.97 ? (kind === 'grass' ? 'Fresh cut' : kind === 'dirt' ? 'Smooth' : 'Crisp') : c >= 0.6 ? (kind === 'grass' ? 'Growing out' : kind === 'dirt' ? 'Scuffed' : 'Fading') : kind === 'grass' ? 'Shaggy' : kind === 'dirt' ? 'Torn up' : 'Faint');
 /** The hands-on job a card makes worth doing yourself. */
 const HERO = { split: 'Yours today: split the two-way cut. You drive one way, the crew the other, on the two mowers.', trace: 'Yours today: drive the drawing in, one pass up and down the lanes.', touchup: 'Yours today: a quick touch-up of the worn patches.', full: 'Yours today: the full cut, by hand.', crew: 'Yours today: a two-way cut is a crew job. Give them the rider, then take it back for the foul grass.' };
@@ -26,15 +37,18 @@ const pips = (c) => `<span class="pips" aria-hidden="true">${[0.2, 0.4, 0.6, 0.8
 
 export class UI {
   constructor(game) {
-    this.game = game; this.kind = null; this.ctx = null; this.cache = {}; this.tick = 0; this.toastT = 0; this.promptKey = '';
+    this.game = game; this.kind = null; this.ctx = null; this.cache = {}; this.tick = 0; this.toastT = 0; this.promptKey = ''; this.history = new History(); this.stamps = {};
     const g = game, click = (id, fn) => $(id).addEventListener('click', (e) => { g.sound.unlock(); g.sound.click(); fn(e); });
-    click('start', () => g.start());
+    click('start', () => g.start()); click('daily', () => { location.href = '?daily'; }); click('tab-draw', () => { if (g.sim.daily && g.sim.daily.done) this.toggle('daily'); else if (this.kind === 'design') this.close(); else this.act('draw'); }); click('leave', () => g.leave());
+    this.titleDaily();
     click('tab-crew', () => this.toggle('crew')); click('tab-tasks', () => this.toggle('tasks')); click('tab-shop', () => this.toggle('shop')); click('chip-field', () => this.toggle('tasks'));
     click('settings', () => this.toggle('settings')); click('pause', () => g.togglePause()); click('speed', () => g.cycleSpeed());
     click('open-gates', () => this.gates()); click('d-park', () => g.park()); click('d-guide', () => { const d = g.sim.drive; if (d) d.showGuide = !d.showGuide; }); click('today', () => { this.hideCard(); this.open('tasks'); }); click('skip', () => g.skipGame()); click('recenter', () => { const m = $('recenter').dataset.mode; if (m === 'wide') g.setDirector(false); else if (m === 'follow') g.setDirector(true); else g.renderer.reset(); });
     $('crewstrip').addEventListener('click', (e) => { const b = e.target.closest('[data-w]'); if (!b) return; g.sound.unlock(); g.sound.click(); const w = g.sim.worker(b.dataset.w); if (!w) return; if (w.state === ST.IDLE) this.open('tasks', { worker: w.id }); else this.openWorker(w.id); });
     $('sheet').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; g.sound.unlock(); g.sound.click(); this.act(b.dataset.act, b.dataset.arg); });
-    $('sheet').addEventListener('input', (e) => { if (e.target.id === 'volume') g.setVolume(e.target.value / 100); });
+    // what is typed into the drawing table's fields is kept in the sheet's context, so redrawing the sheet never loses it
+    $('sheet').addEventListener('input', (e) => { const t = e.target, c = this.ctx || {}; if (t.id === 'volume') g.setVolume(t.value / 100); else if (t.id === 'd-name') c.name = t.value; else if (t.id === 'd-letters') c.letters = t.value; else if (t.id === 'd-paste') { c.paste = t.value; c.msg = null; } });
+    $('sheet').addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !this.ctx) return; const id = e.target.id; if (id === 'd-name' || id === 'd-letters') { e.preventDefault(); this.act(id === 'd-name' ? 'gsave' : 'letters'); } });
     $('summary').addEventListener('click', (e) => { if (e.target.closest('#next-day')) { g.sound.click(); g.nextDay(); } else if (e.target.closest('#postcard')) { g.sound.click(); this.postcard(); } });
     this.bindPad();
     addEventListener('keydown', (e) => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; const k = e.key;
@@ -51,6 +65,8 @@ export class UI {
   holds() { return this.kind === 'design' || this.kind === 'shop' || this.kind === 'settings'; }
   /** The day chip: the time, and a little dial with the time left before the gates shaded brass. */
   clock(sim) {
+    // the daily blimp has no gates: the chip counts the mowing time instead
+    if (sim.daily) { const t = sim.daily.done ? sim.daily.done.secs : Math.max(0, sim.time - sim.daily.t0), txt = `${Math.floor(t / 60)}:${String(Math.floor(t) % 60).padStart(2, '0')}`; if (this.cache.clk !== txt) { this.cache.clk = txt; $('clock').textContent = txt; $('chip-day').setAttribute('aria-label', `Today's blimp, ${txt} of mowing`); } return; }
     const m = sim.clock, day = sim.mode === 'day', key = day ? Math.floor(m / 5) : -1; if (this.cache.clk === key + ':' + sim.gate) return; this.cache.clk = key + ':' + sim.gate;
     const el = $('chip-day'), d = $('dial'), deg = (t) => ((t % 720) / 720) * 360, left = day ? Math.max(0, sim.gate - m) : 0;
     $('clock').textContent = day ? clockText(m).replace(/ (AM|PM)$/, '') : sim.mode === 'gameday' ? 'GAME' : '';
@@ -99,15 +115,15 @@ export class UI {
       else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; }
       if (!active && v < 0.97 && c.pattern !== 'design') h += `<p class="cost">${this.costLine(key, who, def.patterned ? c.pattern : null)}</p>`;
     } else if (this.kind === 'design') {
-      const n = countCells(sim.design), who = c.worker ? sim.worker(c.worker) : sim.freeWorker(), why = sim.blocked('mow:outfield', c.worker || undefined);
-      h += this.head('Draw for the blimp', 'Paint with a finger. Pinch to zoom in.') + `<div class="padview" id="padview"><canvas class="pad" id="pad" width="${COLS * 20}" height="${ROWS * 20}" aria-label="Outfield drawing pad. Pinch to zoom."></canvas><div class="padzoom"><button type="button" class="pz" data-act="padzoom" data-arg="out" aria-label="Zoom out">−</button><button type="button" class="pz" data-act="padzoom" data-arg="in" aria-label="Zoom in">+</button></div></div>`;
-      h += `<div class="opts" role="group" aria-label="Brush"><button class="opt" type="button" data-act="tool" data-arg="paint" aria-pressed="${c.tool !== 'erase'}">Paint</button><button class="opt" type="button" data-act="tool" data-arg="erase" aria-pressed="${c.tool === 'erase'}">Erase</button>${Object.entries(STAMPS).map(([id, st]) => `<button class="opt" type="button" data-act="stamp" data-arg="${id}">${esc(st.name)}</button>`).join('')}<button class="opt" type="button" data-act="clear">Clear</button></div>`;
-      // a groundskeeper does it all, or you do: one pass up and down the lanes lays it, the drawing as you go (on an outfield
-      // already cut, you go over just the drawing's squares)
-      const dwhy = sim.driveBlocked('design'), laid = cond.areas.outfield >= 0.97;
-      h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="back">Back</button><button class="enamel enamel--quiet" type="button" data-act="mow-design" ${why || !n ? 'disabled' : ''}>${!n || why ? 'Send the crew' : `${esc(who.name)} does it all`}</button></div>`
-        + `<div class="actions"><button class="enamel" type="button" data-act="drive-design" ${dwhy || !n ? 'disabled' : ''}>${!n ? 'Draw first' : laid ? 'Trace it yourself' : 'Drive it yourself'}</button></div>`;
-      if (n && (dwhy || why)) h += `<p class="why">${esc(dwhy || why)}.</p>`;
+      h += this.designSheet(sim, c, cond);
+    } else if (this.kind === 'daily') {
+      // the daily blimp's result: how it came out, the postcard, and another go or back to the park
+      const d = sim.daily, done = d && d.done, rec = this.game.dailyResult || {}; if (!done) { this.kind = null; return; }
+      h += this.head('In the grass', d.prompt) + `<p class="daily-name">${esc(done.name)}</p>`;
+      h += `<div class="field-line"><span>Mown by <b>${esc(done.by)}</b></span><span>Time <b>${Math.floor(done.secs / 60)}:${String(done.secs % 60).padStart(2, '0')}</b></span><span>True <b>${Math.round(done.fid * 100)}%</b></span></div>`;
+      if (rec.streak > 1 || (rec.best && !rec.better)) h += `<p class="sub">${rec.streak > 1 ? `${rec.streak} days in a row. ` : ''}${rec.best && !rec.better ? `Today's best: ${Math.round(rec.best.fid * 100)}% true in ${Math.floor(rec.best.secs / 60)}:${String(rec.best.secs % 60).padStart(2, '0')}.` : ''}</p>`;
+      h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="daily-again">Mow it again</button><button class="enamel" type="button" data-act="daily-card">Postcard</button></div>`;
+      h += `<p class="sub center">A new prompt tomorrow, the same for everyone.</p>`;
     } else if (this.kind === 'water') {
       const key = 'water:grass', who = c.worker ? sim.worker(c.worker) : sim.freeWorker(), why = sim.blocked(key, c.worker || undefined), job = sim.jobs[key];
       h += this.head('Water the grass', sim.watered ? 'Watered. It will hold up tonight.' : 'Four sprinklers: the outfield patches and the infield.');
@@ -137,7 +153,7 @@ export class UI {
       const item = (u) => { const own = sim.upgrades[u.id], open = sim.canBuy(u), can = open && sim.bucks >= u.cost, need = u.needs && !sim.upgrades[u.needs] ? UPGRADES.find((x) => x.id === u.needs).name : u.who && !sim.workers.some((w) => w.id === u.who) ? 'Hire Pearl' : null;
         return `<button class="row" type="button" data-act="buy" data-arg="${u.id}" ${own || !can ? 'disabled' : ''}><span><b>${esc(u.name)}</b><span>${esc(need && !own ? `After ${need}. ${u.blurb}` : u.blurb)}</span></span><span class="state ${own ? 'ok' : 'price'}">${own ? 'Owned' : gem + u.cost}</span></button>`; };
       const group = (kind, title) => `<p class="group">${title}</p><div class="rows">${UPGRADES.filter((u) => u.kind === kind).map(item).join('')}</div>`;
-      h += this.head('Equipment shed', `You have ${sim.bucks} Grounds Bucks`) + group('equipment', 'Equipment') + group('crew', 'The crew') + group('ballpark', 'Charm') + group('park', `The park · ${sim.fans().toLocaleString('en-US')} seats`);
+      h += this.head('Equipment shed', `You have ${sim.bucks} Grounds Bucks`) + group('equipment', 'Equipment') + group('crew', 'The crew') + group('ballpark', 'Charm') + group('park', `The park · ${sim.fans().toLocaleString('en-US')} seats`) + group('design', 'The drawing table');
     } else if (this.kind === 'settings') {
       const st = this.game.settings; h += this.head('Settings', `Season ${sim.card.season}, game ${sim.card.game} · all-time ${sim.record.w}–${sim.record.l}`);
       h += `<div class="set"><span>Sound</span><button class="opt" type="button" data-act="mute" aria-pressed="${!st.muted}">${st.muted ? 'Off' : 'On'}</button></div><label class="set"><span>Volume</span><input id="volume" type="range" min="0" max="100" value="${Math.round(st.volume * 100)}" aria-label="Volume"></label>`;
@@ -147,14 +163,14 @@ export class UI {
       // save codes: this morning's park as text, to carry to another device
       h += `<div class="set"><span>Save code</span><span class="seg"><button class="opt" type="button" data-act="code-out" aria-pressed="${!!c.code}">Copy code</button><button class="opt" type="button" data-act="code-in" aria-pressed="${!!c.load}">Load a code</button></span></div>`;
       if (c.code) { const d = sim.codeState(); h += `<textarea class="code" readonly aria-label="Your save code" rows="3">${esc(c.code)}</textarea><p class="sub">Your park as of this morning: day ${d.day}, ${d.bucks} Grounds Bucks. Keep the code somewhere safe.</p>`; }
-      if (c.load) h += `<textarea class="code" id="code-in" aria-label="Paste a save code" rows="3" placeholder="Paste a code that starts with GC5."></textarea><button class="enamel" type="button" data-act="code-load">Load this park</button><p class="${c.err ? 'why' : 'sub'}">${esc(c.err || 'This replaces the park on this device. Its morning starts afresh.')}</p>`;
+      if (c.load) h += `<textarea class="code" id="code-in" aria-label="Paste a save code" rows="3" placeholder="Paste a code that starts with GC${SAVE_VERSION}."></textarea><button class="enamel" type="button" data-act="code-load">Load this park</button><p class="${c.err ? 'why' : 'sub'}">${esc(c.err || 'This replaces the park on this device. Its morning starts afresh.')}</p>`;
       if (this.game.logo) h += `<div class="logo" role="img" aria-label="GROUNDS CREW, Cloverfield Park">${this.game.logo}</div>`;
       h += `<p class="about">Tap the field or a groundskeeper. Drag to look around, pinch to zoom, double-tap to see the whole park. Keys: Enter or T tasks, C crew, S shop, G gates, Space pause, 1/2/4 speed.<br><span class="haveanapp-byline" data-haveanapp>GROUNDS CREW <a class="haveanapp-byline__by" href="https://haveanapp.com" rel="noopener" target="_blank">by HaveAnApp</a></span></p>`;
     } else if (this.kind === 'unfinished') {
       const pct = Math.round(c.check.field * 100); h += this.head('Open the gates?', c.check.busy ? 'The crew is still out there.' : `The field is at ${pct}%.`);
       h += `<p class="sub">${c.check.busy ? 'They will put their gear away and clear the field first. ' : ''}${pct < 90 ? 'A rougher field means a smaller craftsmanship bonus, nothing worse.' : 'Looks ready.'}</p><div class="actions"><button class="enamel enamel--quiet" type="button" data-act="close">Keep working</button><button class="enamel" type="button" data-act="gates-yes">Open them</button></div>`;
     }
-    el.innerHTML = h; if (this.kind === 'design') { this.drawPad(); this.applyPadZoom(); }
+    el.innerHTML = h; if (this.kind === 'design') { this.drawPad(); this.applyPadZoom(); this.drawThumbs(); }
   }
 
   act(act, arg) {
@@ -163,11 +179,26 @@ export class UI {
       case 'close': this.close(); break;
       case 'area': c.area = arg; c.pattern = sim.patterns[arg] || 'classic'; this.render(); this.sync(); g.reframe(); break;
       case 'pattern': c.pattern = arg; this.render(); this.sync(); break;
-      case 'draw': this.padZ = { s: 1, x: 0, y: 0 }; this.open('design', { worker: c.worker, tool: 'paint', from: c }); g.renderer.focus([0, 250]); g.renderer.userMoved = false; break;
-      case 'tool': c.tool = arg; this.render(); this.drawPad(); break;
+      case 'draw': this.padZ = { s: 1, x: 0, y: 0 }; this.open('design', { worker: c && c.worker, tool: 'dark', brush: 2, tab: 'draw', from: c }); g.renderer.focus([0, 250]); g.renderer.userMoved = false; break;
+      case 'tool': c.tool = arg === 'cross' && !sim.owns('tone2') ? 'dark' : arg; this.render(); break;
+      case 'brush': c.brush = BRUSH[arg] ? +arg : 2; this.render(); break;
+      case 'ptab': c.tab = arg; c.msg = null; this.render(); break;
       case 'padzoom': { const v = $('padview'); if (v) this.zoomPad(arg === 'in' ? 1.6 : 1 / 1.6, v.clientWidth / 2, v.clientHeight / 2); break; }
-      case 'stamp': sim.setDesign(stamp(arg), STAMPS[arg].name); this.render(); this.drawPad(); this.sync(); break;
-      case 'clear': sim.setDesign(emptyDesign(), 'Your design'); this.render(); this.drawPad(); this.sync(); break;
+      case 'undo': { const u = this.history.undo(); if (u) { sim.setDesign(u.cells, u.name); this.render(); this.sync(); } break; }
+      case 'stamp': if (STAMPS[arg] && sim.owns(STAMPS[arg].pack)) this.change(this.stampOf(arg), STAMPS[arg].name); break;
+      case 'letters': { const t = cleanLetters(c.letters); if (!sim.owns('letters') || !t) break; const d = letters(t); if (!d) { c.msg = 'That will not fit on the outfield. Try fewer letters.'; this.render(); break; } c.msg = null; this.change(d, t); break; }
+      case 'clear': if (countCells(sim.design)) this.change(emptyDesign(), 'Your design'); break;
+      case 'gsave': { const name = (c.name != null ? c.name : sim.designName), ok = countCells(sim.design) && sim.saveDesign(name); c.msg = ok ? null : countCells(sim.design) ? 'The sketchbook is full. Drop one, or find more room in the shed.' : 'Draw something first.'; c.name = null; if (ok) { g.saveGallery(); this.toast(`Saved: ${sim.designName}`); } this.render(); break; }
+      case 'gload': { const i = +arg; if (!sim.gallery[i]) break; this.history.push(sim.design, sim.designName); sim.loadDesign(i); c.tab = 'draw'; this.render(); this.sync(); break; }
+      case 'gdrop': if (sim.dropDesign(+arg)) { g.saveGallery(); this.render(); } break;
+      case 'share-copy': { const code = shareCode(sim.design, sim.designName); c.code = code; this.render(); const ta = $('d-code'); if (ta) ta.select();
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(() => this.toast('Drawing code copied.'), () => this.toast('Select the code and copy it.')); break; }
+      case 'share-load': { const got = readShare(c.paste || ''); if (!got) { c.msg = 'That is not a drawing code.'; this.render(); break; } c.paste = ''; c.msg = null; c.tab = 'draw'; this.change(sim.owns('tone2') ? got.cells : flatten(got.cells), got.name); this.toast(`Loaded: ${sim.designName}`); break; }
+      case 'frame': sim.setFrame(arg === 'none' ? null : arg); g.saveSoon(); this.render(); break;
+      case 'shed': this.open('shop'); break;
+      case 'daily-card': this.postcard(); break;
+      case 'daily-again': g.dailyAgain(); break;
+      case 'leave': g.leave(); break;
       case 'back': { const from = c.from || { areas: ['outfield'], area: 'outfield' }; this.open('area', { ...from, pattern: countCells(sim.design) ? 'design' : sim.patterns.outfield }); break; }
       case 'mow-design': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'mow:outfield', 'design'); if (res.ok) { this.close(); g.saveSoon(); } else this.toast(res.reason); break; }
       case 'drive': g.drive(c.area === 'outfield' ? c.pattern : sim.patterns.outfield); break;
@@ -225,51 +256,127 @@ export class UI {
   }
   tonightBlock() { const sim = this.game.sim, c = sim.card; if (!c.event) return `<p class="tonight"><b>Tonight:</b> the ${esc(c.opp.name)}. Game ${c.game} of ${SEASON_GAMES}. Gates at ${clockText(sim.gate, true)}.</p>`; const met = sim.cardMet();
     return `<p class="tonight"><b>Tonight, ${esc(c.opp.short)}:</b> ${esc(c.text)}${c.bonus ? ` <span class="${met ? 'ok' : 'no'}">${met ? `✓ +${c.bonus}` : `+${c.bonus} if done`}</span>` : met ? ' <span class="ok">✓</span>' : ''}${weighs(c)}</p>`; }
+  /** The title's second button: today's blimp, its prompt, and whether it is done (and how many days in a row). */
+  titleDaily() {
+    const b = $('daily'); if (!b) return; const d = this.game.dailyRecord || { last: null, streak: 0 }, today = localDate(), done = d.last === today;
+    b.innerHTML = `<b>Today's blimp${done ? ' ✓' : ''}</b><small>${esc(done ? (d.streak > 1 ? `Done · ${d.streak} days in a row` : 'Done today · mow it again') : dailyPrompt(today))}</small>`;
+  }
   /** Show tonight's card for a few seconds at the start of a day. */
   showCard() { const sim = this.game.sim, c = sim.card, el = $('today'), hero = HERO[c.hero] ? `<em>${HERO[c.hero]}</em>` : ''; const plan = this.planLine(); const news = !c.post && c.game === 1 ? seasonNews(c.season) : null; el.innerHTML = `<b>vs ${esc(c.opp.name)} <span>${c.post ? `POSTSEASON · GAME ${c.post} OF 3${c.post > 1 ? ` · <span class="nw">SERIES ${sim.post.w}–${sim.post.l}</span>` : ''}` : `GAME ${c.game} OF ${SEASON_GAMES}`} · <span class="nw">GATES ${clockText(sim.gate, true)}</span></span></b>${news ? `<p class="news">${esc(news)}</p>` : ''}${sim.night && sim.night.note ? `<p class="night">${esc(sim.night.note)}</p>` : ''}<p>${esc(c.text)}${c.bonus ? ` <strong>+${c.bonus}</strong>` : ''}${weighs(c)}</p>${hero}${plan ? `<p class="plan">${plan}</p>` : ''}`; el.hidden = false; this.cardT = 10; }
   hideCard() { $('today').hidden = true; this.cardT = 0; }
-  /** The drawing pad: the outfield seen straight down, one square per 16 ft; drag to paint or erase. */
+  // ---- the drawing table ---------------------------------------------------------------------------------
+
+  /**
+   * The drawing sheet: the pad, always in view, with Undo at its bottom-left corner under the thumb; below it four tabs
+   * (draw, stamps, saved drawings, share) and the two ways to get it into the grass.
+   */
+  designSheet(sim, c, cond) {
+    const n = countCells(sim.design), daily = sim.daily, tab = c.tab || 'draw', two = sim.owns('tone2');
+    let h = this.head(daily ? 'Today\'s blimp' : 'Draw for the blimp');
+    if (daily) h += `<p class="daily-prompt">${esc(daily.prompt)}</p>`;
+    // the pad edge to edge, then under it the drawing's size and zoom (Undo is in the bottom row, under the thumb)
+    h += `<div class="padview" id="padview"><canvas class="pad" id="pad" width="${COLS * PADZ}" height="${ROWS * PADZ}" aria-label="Outfield drawing pad, ${COLS} by ${ROWS} squares. Paint with a finger, pinch to zoom."></canvas></div>`
+      + `<div class="padbar"><p class="padline" id="padline">${esc(this.padLine())}</p>`
+      + `<button type="button" class="pz" data-act="padzoom" data-arg="out" aria-label="Zoom out">−</button><button type="button" class="pz" data-act="padzoom" data-arg="in" aria-label="Zoom in">+</button></div>`;
+    h += `<div class="seg4" role="tablist" aria-label="Drawing table">${[['draw', 'Draw'], ['stamps', 'Stamps'], ['saved', 'Saved'], ['share', 'Share']].map(([k, t]) => `<button class="opt" type="button" role="tab" aria-selected="${tab === k}" data-act="ptab" data-arg="${k}">${t}</button>`).join('')}</div>`;
+    if (tab === 'draw') {
+      const tool = c.tool || 'dark', b = c.brush || 2;
+      h += `<div class="seg3" role="group" aria-label="Paint with">`
+        + `<button class="opt" type="button" data-act="tool" data-arg="dark" aria-pressed="${tool === 'dark'}"><i class="sw sw--dark"></i>Dark</button>`
+        + `<button class="opt" type="button" data-act="tool" data-arg="cross" aria-pressed="${tool === 'cross'}" ${two ? '' : 'disabled'}><i class="sw sw--cross"></i>${two ? 'Cross-cut' : 'Cross-cut<i class="lock">In the shed</i>'}</button>`
+        + `<button class="opt" type="button" data-act="tool" data-arg="erase" aria-pressed="${tool === 'erase'}"><i class="sw sw--erase"></i>Erase</button></div>`;
+      h += `<div class="seg3 seg3--brush" role="group" aria-label="Brush">${Object.entries(BRUSH).map(([k, t]) => `<button class="opt" type="button" data-act="brush" data-arg="${k}" aria-pressed="${b === +k}"><i class="dot" style="--d:${4 + k * 2.5}px"></i>${t}</button>`).join('')}<button class="opt opt--quiet" type="button" data-act="clear" ${n ? '' : 'disabled'}>Clear</button></div>`;
+    } else if (tab === 'stamps') {
+      const own = Object.entries(STAMPS).filter(([, st]) => sim.owns(st.pack));
+      h += `<div class="tiles" role="group" aria-label="Stamps">${own.map(([id, st]) => `<button class="tile" type="button" data-act="stamp" data-arg="${id}"><canvas width="${COLS}" height="${ROWS}" data-stamp="${id}" aria-hidden="true"></canvas><span>${esc(st.name)}</span></button>`).join('')}</div>`;
+      if (sim.owns('letters')) h += `<div class="line"><input id="d-letters" class="field" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="${LETTERS_MAX}" placeholder="Letters, up to ${LETTERS_MAX}" value="${esc(c.letters || '')}" aria-label="Letters to set on the outfield"><button class="opt" type="button" data-act="letters">Set</button></div>`;
+      const more = Object.keys(STAMPS).length - own.length;
+      if (more || !sim.owns('letters')) h += `<p class="sub">${more ? `${more} more stamps` : ''}${more && !sim.owns('letters') ? ' and the letter kit' : !sim.owns('letters') ? 'The letter kit' : ''} ${more || !sim.owns('letters') ? 'are' : ''} in the shed.</p>`.replace(' The letter kit are', 'The letter kit is');
+    } else if (tab === 'saved') {
+      const slots = sim.gallerySlots();
+      h += `<div class="line"><input id="d-name" class="field" type="text" autocomplete="off" spellcheck="false" maxlength="${NAME_MAX}" value="${esc(c.name != null ? c.name : sim.designName)}" aria-label="Name this drawing"><button class="opt" type="button" data-act="gsave" ${n ? '' : 'disabled'}>Save</button></div>`;
+      h += `<p class="group">Saved · ${sim.gallery.length} of ${slots}</p>`;
+      h += sim.gallery.length ? `<div class="saved">${sim.gallery.map((gd, i) => `<div class="savedrow"><button class="tile tile--row" type="button" data-act="gload" data-arg="${i}"><canvas width="${COLS}" height="${ROWS}" data-saved="${i}" aria-hidden="true"></canvas><span>${esc(gd.n)}</span></button><button class="x" type="button" data-act="gdrop" data-arg="${i}" aria-label="Drop ${esc(gd.n)}">${X}</button></div>`).join('')}</div>` : `<p class="sub">Name a drawing and save it to mow again another day.</p>`;
+    } else {
+      h += `<button class="enamel enamel--quiet" type="button" data-act="share-copy" ${n ? '' : 'disabled'}>Copy this drawing's code</button>`;
+      if (c.code) h += `<textarea class="code" id="d-code" readonly rows="2" aria-label="This drawing's code">${esc(c.code)}</textarea>`;
+      h += `<p class="group">A friend's drawing</p><textarea class="code" id="d-paste" rows="2" maxlength="2700" autocomplete="off" spellcheck="false" placeholder="Paste a code that starts with GCD1." aria-label="Paste a friend's drawing code">${esc(c.paste || '')}</textarea><button class="enamel enamel--quiet" type="button" data-act="share-load">Mow theirs</button>`;
+      const frames = UPGRADES.filter((u) => u.frame && sim.upgrades[u.id]);
+      if (frames.length) h += `<p class="group">Postcard frame</p><div class="opts" role="group" aria-label="Postcard frame"><button class="opt" type="button" data-act="frame" data-arg="none" aria-pressed="${!sim.frame}">Plain</button>${frames.map((u) => `<button class="opt" type="button" data-act="frame" data-arg="${u.frame}" aria-pressed="${sim.frame === u.frame}">${esc(u.name.replace('Postcard frame: ', ''))}</button>`).join('')}</div>`;
+    }
+    if (c.msg) h += `<p class="why">${esc(c.msg)}</p>`;
+    // a groundskeeper does it all, or you do: one pass up and down the lanes lays it, the drawing as you go (on an outfield
+    // already cut, you go over just the drawing's squares)
+    const who = c.worker ? sim.worker(c.worker) : sim.freeWorker(), why = sim.blocked('mow:outfield', c.worker || undefined), dwhy = sim.driveBlocked('design'), laid = cond.areas.outfield >= 0.97;
+    if (n && (dwhy || why)) h += `<p class="why">${esc(dwhy || why)}.</p>`;
+    h += `<div class="actions actions--stick"><button type="button" class="undo" data-act="undo" aria-label="Undo" ${this.history.size ? '' : 'disabled'}>${UNDO}<span>Undo</span></button><button class="enamel enamel--quiet" type="button" data-act="mow-design" ${why || !n ? 'disabled' : ''}>${who ? `Send ${esc(who.name)}` : 'Crew busy'}</button><button class="enamel" type="button" data-act="drive-design" ${dwhy || !n ? 'disabled' : ''}>${!n ? 'Draw first' : laid ? 'Trace it' : 'Drive it'}</button></div>`;
+    return h;
+  }
+  /** The line under the title: the drawing's name and size, and whether it counts for the stars. */
+  padLine() { const sim = this.game.sim, n = countCells(sim.design); return n ? `${sim.designName} · ${n} square${n === 1 ? '' : 's'}${!sim.daily && n < DESIGN.MIN_CELLS ? ` (${DESIGN.MIN_CELLS} for the stars)` : ''}` : 'Paint with a finger. Pinch to zoom.'; }
+  /** A change to the drawing that Undo can take back. */
+  change(cells, name) { const sim = this.game.sim; this.history.push(sim.design, sim.designName); sim.setDesign(cells, name); this.render(); this.sync(); }
+  stampOf(id) { return (this.stamps[id] ||= stamp(id)).slice(); }
+  drawThumbs() {
+    const el = $('sheet'), sim = this.game.sim;
+    el.querySelectorAll('canvas[data-stamp]').forEach((cv) => thumb(cv, this.stamps[cv.dataset.stamp] ||= stamp(cv.dataset.stamp)));
+    el.querySelectorAll('canvas[data-saved]').forEach((cv) => { const g = sim.gallery[+cv.dataset.saved]; if (g) thumb(cv, unpackDesign(g.d)); });
+  }
+  /** The drawing pad: the outfield seen straight down, one square per 8 ft; drag to paint or erase. */
   drawPad() {
-    const cv = $('pad'); if (!cv) return; const g = cv.getContext('2d'), d = this.game.sim.design, z = 20; g.clearRect(0, 0, cv.width, cv.height);
+    const cv = $('pad'); if (!cv) return; const g = cv.getContext('2d'), d = this.game.sim.design, z = PADZ; g.clearRect(0, 0, cv.width, cv.height);
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) { const i = r * COLS + c, [x, y] = cellCenter(c, r), rg = region(x, y), px = c * z, py = (ROWS - 1 - r) * z;
-      let col = null; if (PAINTABLE[i]) col = d[i] ? '#4b8a3e' : ((c + r) & 1 ? '#9fcb6c' : '#95c264'); else if (rg === RG.TRACK) col = '#a8623f'; else if (rg === RG.SKIN || rg === RG.MOUND) col = '#cf8c5c'; else if (rg === RG.INFIELD || rg === RG.FOUL || rg === RG.OUTFIELD) col = '#86b85c';
-      if (!col) continue; g.fillStyle = col; g.fillRect(px, py, z, z); if (PAINTABLE[i] && d[i]) { g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(px, py + z - 3, z, 3); } }
-    g.strokeStyle = 'rgba(43,58,85,.12)'; g.lineWidth = 1; for (let c = 1; c < COLS; c++) { g.beginPath(); g.moveTo(c * z + 0.5, 0); g.lineTo(c * z + 0.5, cv.height); g.stroke(); } for (let r = 1; r < ROWS; r++) { g.beginPath(); g.moveTo(0, r * z + 0.5); g.lineTo(cv.width, r * z + 0.5); g.stroke(); }
-    const sub = $('sheet').querySelector('.sub'); if (sub) sub.textContent = countCells(d) ? `${countCells(d)} square${countCells(d) === 1 ? '' : 's'}. Pinch to zoom in.` : 'Paint with a finger. Pinch to zoom in.';
+      let col = null; if (PAINTABLE[i]) col = TONE[d[i]] || PAL.sunlit; else if (rg === RG.TRACK) col = PAL.dustyCinnamon; else if (rg === RG.SKIN || rg === RG.MOUND) col = PAL.groomedEarth; else if (rg === RG.INFIELD || rg === RG.FOUL || rg === RG.OUTFIELD) col = PAL.dryGrass;
+      if (!col) continue; g.fillStyle = col; g.fillRect(px, py, z, z);
+      if (PAINTABLE[i] && !d[i] && ((c >> 1) + (r >> 1)) & 1) { g.globalAlpha = 0.35; g.fillStyle = PAL.freshCut; g.fillRect(px, py, z, z); g.globalAlpha = 1; }   // a faint 16 ft checker to count by
+      if (PAINTABLE[i] && d[i] === 2) { g.strokeStyle = PAL.sunlit; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px, py + z); g.lineTo(px + z, py); g.stroke(); } }
+    g.strokeStyle = 'rgba(43,58,85,.10)'; g.lineWidth = 1; for (let c = 2; c < COLS; c += 2) { g.beginPath(); g.moveTo(c * z + 0.5, 0); g.lineTo(c * z + 0.5, cv.height); g.stroke(); } for (let r = 2; r < ROWS; r += 2) { g.beginPath(); g.moveTo(0, r * z + 0.5); g.lineTo(cv.width, r * z + 0.5); g.stroke(); }
+    const line = $('padline'); if (line) line.textContent = this.padLine();
+    const u = $('sheet').querySelector('.undo'); if (u) u.disabled = !this.history.size;
   }
   /** Zoom the pad around a point in the viewport (px), keeping that point under the finger; the pad always fills the view. */
   zoomPad(f, px, py) {
-    const z = this.padZ || (this.padZ = { s: 1, x: 0, y: 0 }), v = $('padview'); if (!v) return; const s2 = Math.min(4, Math.max(1, z.s * f)), k = s2 / z.s;
+    const z = this.padZ || (this.padZ = { s: 1, x: 0, y: 0 }), v = $('padview'); if (!v) return; const s2 = Math.min(PAD_MAX, Math.max(1, z.s * f)), k = s2 / z.s;
     z.x = px - (px - z.x) * k; z.y = py - (py - z.y) * k; z.s = s2; this.applyPadZoom();
   }
   applyPadZoom() {
     const z = this.padZ || (this.padZ = { s: 1, x: 0, y: 0 }), v = $('padview'), cv = $('pad'); if (!v || !cv) return; const w = v.clientWidth, h = v.clientHeight;
     z.x = Math.min(0, Math.max(w - w * z.s, z.x)); z.y = Math.min(0, Math.max(h - h * z.s, z.y)); cv.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`; v.dataset.zoomed = z.s > 1.01 ? '1' : '';
   }
-  /** One finger paints; two fingers pinch to zoom and drag to pan; the wheel zooms on a desktop. */
+  /**
+   * One finger paints with the brush (its squares centred under the finger, every square along the way, however fast the
+   * stroke); a second finger turns it into a pinch, takes back what the first finger painted, and nothing paints again until
+   * every finger is up. Two fingers zoom and pan; the wheel zooms on a desktop. A finished stroke is one step of Undo.
+   */
   bindPad() {
-    const sheet = $('sheet'), pts = new Map(); let painting = null, before = null, pinch = null;
-    const at = (e) => { const cv = $('pad'), b = cv.getBoundingClientRect(), c = Math.floor((e.clientX - b.left) / b.width * COLS), r = ROWS - 1 - Math.floor((e.clientY - b.top) / b.height * ROWS); return c >= 0 && r >= 0 && c < COLS && r < ROWS ? r * COLS + c : -1; };
-    const paint = (e) => { const i = at(e), sim = this.game.sim; if (i < 0 || !PAINTABLE[i] || sim.design[i] === painting) return; const d = sim.design.slice(); d[i] = painting; sim.setDesign(d, countCells(d) ? (sim.designName === 'Your design' || !sim.designName ? 'Your design' : sim.designName) : 'Your design'); this.drawPad(); this.dirtyPad = true; };
+    const sheet = $('sheet'), pts = new Map(); let painting = null, before = null, beforeName = null, pinch = null, last = null, held = false;
+    const cellXY = (e) => { const b = $('pad').getBoundingClientRect(); return [(e.clientX - b.left) / b.width * COLS, ROWS - (e.clientY - b.top) / b.height * ROWS]; };
+    const dab = (d, fc, fr) => { const b = (this.ctx && this.ctx.brush) || 2, c0 = Math.floor(fc - b / 2 + 0.5), r0 = Math.floor(fr - b / 2 + 0.5); let hit = false;
+      for (let r = r0; r < r0 + b; r++) for (let c = c0; c < c0 + b; c++) { if (c < 0 || r < 0 || c >= COLS || r >= ROWS) continue; const i = r * COLS + c; if (PAINTABLE[i] && d[i] !== painting) { d[i] = painting; hit = true; } } return hit; };
+    const paint = (e) => { const sim = this.game.sim, [fc, fr] = cellXY(e), from = last || [fc, fr], steps = Math.max(1, Math.ceil(Math.hypot(fc - from[0], fr - from[1]) / 0.5)), d = sim.design.slice(); let hit = false;
+      for (let k = 1; k <= steps; k++) hit = dab(d, from[0] + (fc - from[0]) * k / steps, from[1] + (fr - from[1]) * k / steps) || hit;
+      last = [fc, fr]; if (!hit) return; sim.setDesign(d, countCells(d) ? sim.designName : 'Your design'); this.drawPad(); this.dirtyPad = true; };
     const local = (p) => { const b = $('padview').getBoundingClientRect(); return [p.x - b.left, p.y - b.top]; };
     const two = () => { const [a, b] = [...pts.values()]; return { mid: local({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), d: Math.hypot(a.x - b.x, a.y - b.y) }; };
-    const inPad = (e) => e.target.closest && e.target.closest('#padview') && !e.target.closest('.padzoom');
+    const inPad = (e) => e.target.closest && e.target.closest('#padview');
     sheet.addEventListener('pointerdown', (e) => { if (!inPad(e)) return; e.preventDefault(); try { e.target.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); this.game.sound.unlock();
-      if (pts.size === 1) { painting = this.ctx && this.ctx.tool === 'erase' ? 0 : 1; before = this.game.sim.design.slice(); paint(e); }
-      else if (pts.size === 2) { // a second finger: this is a pinch, not a stroke; take back anything the first finger painted
-        if (painting !== null && before) { this.game.sim.setDesign(before, this.game.sim.designName); this.drawPad(); } painting = null; this.dirtyPad = false; pinch = two(); } });
+      if (pts.size === 1 && !held) { const t = this.ctx && this.ctx.tool; painting = t === 'erase' ? 0 : t === 'cross' && this.game.sim.owns('tone2') ? 2 : 1; before = this.game.sim.design.slice(); beforeName = this.game.sim.designName; last = null; this.dirtyPad = false; paint(e); }
+      else if (pts.size >= 2) { // a second finger: this is a pinch, not a stroke; take back anything the first finger painted
+        if (painting !== null && before && this.dirtyPad) { this.game.sim.setDesign(before, beforeName); this.drawPad(); } painting = null; before = null; this.dirtyPad = false; held = true; pinch = two(); } });
     sheet.addEventListener('pointermove', (e) => { const p = pts.get(e.pointerId); if (!p) return; p.x = e.clientX; p.y = e.clientY;
       if (pts.size >= 2 && pinch) { const now = two(), z = this.padZ || (this.padZ = { s: 1, x: 0, y: 0 }); this.zoomPad(now.d / Math.max(1, pinch.d), pinch.mid[0], pinch.mid[1]); z.x += now.mid[0] - pinch.mid[0]; z.y += now.mid[1] - pinch.mid[1]; this.applyPadZoom(); pinch = now; }
       else if (painting !== null) paint(e); });
-    const end = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (painting === null || pts.size) return; painting = null; before = null; if (this.dirtyPad) { this.dirtyPad = false; this.render(); this.drawPad(); this.sync(); } };
+    const end = (e) => { if (!pts.delete(e.pointerId)) return; if (pts.size < 2) pinch = null; if (!pts.size) held = false; if (painting === null || pts.size) return;
+      painting = null; if (this.dirtyPad && before) { this.history.push(before, beforeName); this.dirtyPad = false; this.render(); this.sync(); } before = null; };
     sheet.addEventListener('pointerup', end); sheet.addEventListener('pointercancel', end);
     sheet.addEventListener('wheel', (e) => { if (!inPad(e)) return; e.preventDefault(); const [x, y] = local({ x: e.clientX, y: e.clientY }); this.zoomPad(Math.exp(-e.deltaY * 0.002), x, y); }, { passive: false });
   }
   async postcard() {
-    const s = this.game.sim.summary; if (!s) return; const b = $('postcard'); b.disabled = true;
-    try { const blob = await makePostcard(this.game.sim.surface, s), how = await sharePostcard(blob, `cloverfield-day-${s.day}.png`); if (how === 'saved') this.toast('Postcard saved.'); else if (how === 'shared') this.toast('Postcard sent.'); }
-    catch { this.toast('Could not make the postcard.'); } finally { b.disabled = false; }
+    const sim = this.game.sim, d = sim.daily && sim.daily.done, s = d ? { name: d.name, by: d.by, code: sim.mowedDesign && sim.mowedDesign.code, frame: sim.frame, daily: { date: sim.daily.date, prompt: sim.daily.prompt, secs: d.secs, fid: d.fid } } : sim.summary; if (!s) return;
+    const b = d ? $('sheet').querySelector('[data-act="daily-card"]') : $('postcard'); if (b) b.disabled = true;
+    try { const blob = await makePostcard(sim.surface, s), how = await sharePostcard(blob, d ? `cloverfield-blimp-${sim.daily.date}.png` : `cloverfield-day-${s.day}.png`); if (how === 'saved') this.toast('Postcard saved.'); else if (how === 'shared') this.toast('Postcard sent.'); }
+    catch { this.toast('Could not make the postcard.'); } finally { if (b) b.disabled = false; }
   }
   gates() { const g = this.game, check = g.sim.gateCheck(); if (check.unfinished) this.open('unfinished', { check }); else g.openGates(); }
   toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; this.toastT = 2.6; }
@@ -279,7 +386,7 @@ export class UI {
   update(dt) {
     const g = this.game, sim = g.sim, cond = sim.cond, body = document.body;
     if (body.dataset.mode !== sim.mode && body.dataset.mode !== 'loading') { body.dataset.mode = sim.mode; if (sim.mode !== 'day' && this.kind && this.kind !== 'settings') this.close(); this.onMode(); }
-    this.set('day-n', `DAY ${sim.day}`); this.set('bucks', String(sim.bucks)); this.clock(sim); if (cond) this.set('field', `${Math.round(cond.field * 100)}%`);
+    this.set('day-n', sim.daily ? 'BLIMP' : `DAY ${sim.day}`); this.set('bucks', String(sim.bucks)); this.clock(sim); if (cond) this.set('field', `${Math.round(cond.field * 100)}%`);
     this.set('speed', `${g.speed}×`); const paused = g.paused; if (this.cache.paused !== paused) { this.cache.paused = paused; $('pause').setAttribute('aria-pressed', String(paused)); $('pause').setAttribute('aria-label', paused ? 'Resume' : 'Pause'); }
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) $('toast').hidden = true;
     if (this.cardT > 0 && ((this.cardT -= dt) <= 0 || this.kind)) this.hideCard();

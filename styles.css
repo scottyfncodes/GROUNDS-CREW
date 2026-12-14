@@ -63,6 +63,12 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .title-foot { display: flex; flex-direction: column; align-items: center; gap: var(--s3); width: 100%; }
 .note { padding: var(--s2) var(--s3); font-size: var(--t-m); text-align: center; max-width: min(100%, 420px); text-wrap: balance; }
 .title .enamel { width: min(100%, 320px); }
+/* the daily blimp: a second way in from the title, and its own short bar (no shop, no gates, no clock to beat) */
+.enamel--daily { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 56px; padding: 6px var(--s4); }
+.enamel--daily b { font: 400 var(--t-m)/1 var(--display); } .enamel--daily small { font: 600 var(--t-s)/1.15 var(--body); color: var(--brick); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body:not([data-daily]) .tab--daily { display: none; }
+body[data-daily] :is(#tab-tasks, #tab-shop, #open-gates, #chip-bucks, #chip-field, #dial) { display: none; }
+.daily-name { font: 400 var(--t-xl)/1.1 var(--display); color: var(--navy); margin: var(--s1) 0 var(--s2); overflow-wrap: anywhere; }
 .haveanapp-byline { font-size: var(--t-xs); font-weight: 600; letter-spacing: .08em; color: var(--muted); }
 .haveanapp-byline__by { color: inherit; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; }
 .title-foot .haveanapp-byline { margin-top: -10px; margin-bottom: -10px; }
@@ -88,13 +94,58 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .pennant { font: 400 var(--t-l)/1.1 var(--display); color: var(--brick); margin: var(--s1) 0; }
 
 /* the drawing pad */
-.sheet[data-kind="design"] { max-height: min(66vh, 560px); }
-.padview { position: relative; overflow: hidden; border: 2px solid var(--navy); border-radius: 8px; background: #e7dcc3; touch-action: none; margin: var(--s1) 0 var(--s2); }
+.sheet[data-kind="design"] { max-height: min(70vh, 600px); padding-bottom: 0; }
+.padview { position: relative; overflow: hidden; border: 2px solid var(--navy); border-radius: 8px; background: var(--table); touch-action: none; margin: var(--s1) 0 6px; }
+.padbar { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--s2); }
+.padline { flex: 1; min-width: 0; font-size: var(--t-s); color: var(--muted); font-weight: 400; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pad { display: block; width: 100%; height: auto; transform-origin: 0 0; image-rendering: pixelated; cursor: crosshair; touch-action: none; }
-.padzoom { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 6px; }
 .pz { width: 44px; height: 44px; border-radius: 10px; border: 2px solid var(--navy); background: rgba(241, 230, 207, .92); font: 400 24px/1 var(--display); color: var(--navy); box-shadow: 0 2px 0 var(--navy); padding: 0; }
 .pz:active { transform: translateY(2px); box-shadow: none; }
-.opts .opt[data-act="tool"][aria-pressed="true"] { background: var(--brass); color: var(--navy); }
+.pz[disabled] { opacity: .45; box-shadow: none; cursor: default; }
+/* Undo: first in the pinned bottom row, where the thumb rests, beside the two ways to mow it */
+.undo { flex: 0 0 56px !important; padding: 0 !important; min-height: 52px; display: grid; place-items: center; align-content: center; gap: 1px; background: var(--cream); color: var(--navy); border: 2px solid var(--navy); border-radius: 12px; box-shadow: 0 3px 0 var(--navy); font: 600 var(--t-xs)/1 var(--body) !important; letter-spacing: .04em; }
+.undo svg { width: 22px; height: 22px; fill: none; stroke: var(--navy); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.undo:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--navy); }
+.undo[disabled] { opacity: .4; box-shadow: none; cursor: default; }
+.actions--stick .enamel { min-width: 0; white-space: nowrap; font-size: var(--t-m); padding: 0 var(--s2); }
+.daily-prompt { font: 400 var(--t-m)/1.2 var(--display); color: var(--brick); margin: -4px 0 var(--s1); }
+.daily-prompt::before { content: "\201C"; } .daily-prompt::after { content: "\201D"; }
+/* the drawing table's tabs and tool rows: equal buttons edge to edge, nothing to scroll */
+.seg4, .seg3 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 var(--s2); }
+.seg3 { grid-template-columns: repeat(3, 1fr); }
+.seg3--brush { grid-template-columns: repeat(3, 1fr) auto; }
+.seg4 .opt, .seg3 .opt { justify-content: center; padding: 0 var(--s1); min-width: 0; gap: 6px; }
+.seg3 .opt { flex-direction: row; }
+.seg4 .opt[aria-selected="true"] { background: var(--navy); color: var(--cream); }
+.seg3 .opt[aria-pressed="true"] { background: var(--brass); color: var(--navy); }
+.opt--quiet { box-shadow: none; border-style: dashed; }
+.sw { width: 16px; height: 16px; border-radius: 4px; border: 2px solid var(--navy); flex: none; }
+.sw--dark { background: #2f6b45; }
+.sw--cross { background: repeating-linear-gradient(135deg, #629c49 0 4px, #9fcb6c 4px 6px); }
+.sw--erase { background: #9fcb6c; }
+.dot { width: var(--d); height: var(--d); border-radius: 50%; background: currentColor; flex: none; }
+.lock { display: block; font-style: normal; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); line-height: 1; }
+.seg3 .opt:has(.lock) { flex-direction: column; gap: 2px; }
+.seg3 .opt:has(.lock) .sw { display: none; }
+/* stamps: little pictures of each, two rows that scroll sideways */
+.tiles { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: 88px; gap: 6px; overflow-x: auto; margin: 0 calc(-1 * var(--s4)) var(--s2); padding: 0 var(--s4) 3px; scrollbar-width: none; touch-action: pan-x; }
+.tiles::-webkit-scrollbar { display: none; }
+.tile { display: grid; justify-items: center; gap: 2px; padding: 4px 4px 3px; background: var(--cream); border: 2px solid var(--navy); border-radius: 8px; box-shadow: 0 2px 0 var(--navy); font-size: var(--t-xs); line-height: 1.1; }
+.tile canvas { width: 76px; height: 45px; image-rendering: pixelated; display: block; }
+.tile:active { transform: translateY(2px); box-shadow: none; }
+.tile span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line { display: flex; gap: 6px; margin: 0 0 var(--s2); } .line .field { flex: 1; min-width: 0; }
+.field { height: 44px; padding: 0 var(--s3); font: 600 var(--t-m)/1 var(--body); color: var(--navy); background: #fbf3e2; border: 2px solid var(--navy); border-radius: var(--radius); user-select: text; -webkit-user-select: text; touch-action: auto; }
+.field:focus-visible { outline: 3px solid var(--brass); outline-offset: 1px; }
+.saved { display: grid; gap: 6px; }
+.savedrow { display: flex; align-items: center; gap: var(--s1); }
+.tile--row { flex: 1; grid-template-columns: auto 1fr; justify-items: start; align-items: center; gap: var(--s3); font-size: var(--t-m); text-align: left; }
+.tile--row canvas { width: 64px; height: 38px; }
+.savedrow .x { margin: 0; }
+/* the drawing sheet's two big buttons stay at the bottom while the tabs above them scroll */
+.actions--stick { position: sticky; bottom: 0; z-index: 1; margin: var(--s2) calc(-1 * var(--s4)) 0; padding: var(--s2) var(--s4) var(--s4); background: var(--cream); border-top: 2px solid rgba(43, 58, 85, .14); }
+.seg3--brush .opt--quiet { min-width: 60px; }
+.sheet[data-kind="design"] .enamel--quiet:not(.actions *) { min-height: 44px; font-size: var(--t-m); margin-bottom: var(--s1); }
 
 /* the blimp's broadcast shot */
 .broadcast { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
@@ -181,6 +232,8 @@ body[data-mode="gameday"] #chip-field { pointer-events: none; }
   .bar { justify-content: flex-end; } .title { flex-direction: row; align-items: flex-end; padding-bottom: calc(var(--sab) + var(--s3)); } .sign { align-self: flex-start; } .sign h1 { font-size: 34px; max-width: none; }
   .title-foot { width: auto; align-items: flex-end; } .title .note { font-size: var(--t-m); }
   .prompt { bottom: calc(var(--sab) + var(--s3)); left: calc(var(--sal) + var(--s3)); transform: none; max-width: 44%; }
+  /* the drawing table is the one sheet that needs the height: it takes the right edge top to bottom, over the bar, until closed */
+  .sheet[data-kind="design"] { top: calc(var(--sat) + var(--s2)); bottom: calc(var(--sab) + var(--s2)); max-height: none; z-index: 2; }
 }
 @media (min-width: 900px) and (min-height: 560px) { .title { padding-top: calc(var(--sat) + var(--s3)); } .sign h1 { max-width: none; font-size: clamp(44px, 7vh, 64px); } .sign i { display: none; } }
 @media (min-width: 900px) { :root { --t-xs: 14px; --t-s: 16px; --t-m: 18px; --t-l: 22px; } .sheet { margin: 0 auto; } .bar { gap: var(--s3); } }

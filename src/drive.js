@@ -5,9 +5,9 @@
 
 import { FEEL, LAY } from './config.js';
 import { region, RG, NAV, AREAS, S2, GW, GH } from './geometry.js';
-import { HAND, toneOf, wx, wy, darkOf, lightOf } from './surface.js';
-import { PATTERN_DIRS } from './routes.js';
-import { maskOf, cellAt, PAINTABLE } from './design.js';
+import { HAND, toneOf, wx, wy } from './surface.js';
+import { PATTERN_DIRS, patternLay } from './routes.js';
+import { maskOf, toneAt, cellAt, PAINTABLE } from './design.js';
 
 const TAU = Math.PI * 2;
 export const wrap = (a) => { a %= TAU; if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU; return a; };
@@ -18,7 +18,7 @@ const axisDiff = (a, b) => { const d = Math.abs(axisAngle(a) - axisAngle(b)); re
 
 /** Guides the player can follow: the shop's patterns as faint lines on the grass. */
 export const GUIDE_AXES = { classic: PATTERN_DIRS.classic, diagonal: PATTERN_DIRS.diagonal, checker: PATTERN_DIRS.checker, diamonds: PATTERN_DIRS.diamonds, design: [[0, 1]] };
-const OUTFIELD = AREAS.outfield.id, FOUL = AREAS.foul.id, DARK = darkOf([0, 1]), LIGHT = lightOf([0, 1]);
+const OUTFIELD = AREAS.outfield.id, FOUL = AREAS.foul.id;
 const CROSSING = { checker: true, diamonds: true };
 /** A two-way pattern split between the two mowers: you drive the first direction (the guide it leaves), the crew the second. */
 export const SPLIT_GUIDE = { checker: 'classic', diamonds: 'diagonal' };
@@ -34,7 +34,7 @@ export class Drive {
     const [x, y] = NAV.gateOut, h = Math.atan2(NAV.gateIn[1] - y, NAV.gateIn[0] - x);
     this.x = x; this.y = y; this.h = h; this.v = 22; this.w = 0; this.input = null; this.path = [NAV.gateIn, [-138, 152]]; this.pi = 0;
     this.blades = false; this.load = 0; this.cutRate = 0; this.run = null; this.stopT = 0; this.offT = 0; this.bumpT = 0; this.showGuide = true;
-    this.mask = guide === 'design' ? maskOf(sim.design.slice()) : null; this.designName = sim.designName; this.designCells = 0;
+    this.cells = guide === 'design' ? sim.design.slice() : null; this.mask = this.cells ? maskOf(this.cells) : null; this.designName = sim.designName; this.designCells = 0;
     this.boss = { id: 'boss', name: 'You', x, y, px: x, py: y, heading: [Math.cos(h), Math.sin(h)], face: 1, step: 0, moving: true, equip: slot, state: 'DRIVING', cheer: 0, hop: 0, say: null, pose: 'ride', pace: 1, working: false };
   }
 
@@ -149,8 +149,8 @@ export class Drive {
     if (this.guide !== 'design' || a !== OUTFIELD) return true;
     return Math.abs(uy) > 0.42 && (this.stage === 'base' || this.mask(x, y));
   }
-  /** A drawing's lay: one pass up and down the lanes lays the painted squares dark and the rest light; tracing, just the squares. */
-  _designLay() { if (this.stage === 'trace') return DARK; const m = this.mask; return (x, y) => (m(x, y) ? DARK : LIGHT); }
+  /** A drawing's lay: one pass up and down the lanes lays the painted squares dark (side-on where cross-cut) and the rest light; tracing, just the squares. */
+  _designLay() { const d = this.cells; return this._dlay || (this._dlay = patternLay('outfield', 'design', FEEL.RIDER_WIDTH, (x, y) => toneAt(d, x, y))); }
   _serial() { if (!this.run) this.run = this._newRun(); return this.run.serial; }
   _newRun() { this.serialN = (this.serialN + 1) % 32000; const sim = this.sim; sim.handSerial = ((sim.handSerial || 0) + 1) % 32000; return { serial: HAND + sim.handSerial, pts: [], len: 0, lastPt: null, x0: this.x, y0: this.y }; }
 
@@ -226,11 +226,11 @@ export function handPattern(list, surface, ownedIds) {
   return 'freehand';
 }
 
-/** How faithfully the drawing shows: painted squares lying dark, the rest lying light. 0..1. */
+/** How faithfully the drawing shows: painted squares lying dark (or side-on to the light, where cross-cut), the rest lying light. 0..1. */
 export function designFidelity(surface, design) {
   let pOk = 0, pN = 0, uOk = 0, uN = 0; const { area, lx, ly, rough } = surface;
   for (let j = 0; j < GH; j += 3) { const y = wy(j); for (let i = 0; i < GW; i += 3) { const q = j * GW + i; if (area[q] !== OUTFIELD) continue; const x = wx(i), c = cellAt(x, y); if (c < 0 || !PAINTABLE[c]) continue;
-    const t = toneOf(lx[q], ly[q]), short = rough[q] < 60; if (design[c]) { pN++; if (short && t < 0.4) pOk++; } else { uN++; if (short && t > 0.6) uOk++; } } }
+    const t = toneOf(lx[q], ly[q]), short = rough[q] < 60; if (design[c]) { pN++; if (short && (design[c] === 2 ? Math.abs(t - 0.5) < 0.1 : t < 0.4)) pOk++; } else { uN++; if (short && t > 0.6) uOk++; } } }
   return pN && uN ? 0.5 * (pOk / pN) + 0.5 * (uOk / uN) : 0;
 }
 
