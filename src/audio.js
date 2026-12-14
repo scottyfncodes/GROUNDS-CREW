@@ -125,7 +125,8 @@ export class Sound {
       case 'summary': this.tone(NOTE(74), 0.5, 0.04, 'triangle'); break;
       case 'newday': this.stinger('morning', 0.03); break;
       case 'blimp': this.stinger('walkup', 0.035); break;
-      case 'ooh': this.play('cheer', 0.3 + d.stars * 0.17, 0.74); if (d.stars === 3) this.clap(24, 0.03); break;
+      case 'ooh': this.play('cheer', 0.3 + d.stars * 0.17 + (d.stripes === 'true' ? 0.12 : d.stripes === 'wobbly' ? -0.14 : 0), 0.74);   // the crowd sees your stripes too
+        if (d.stars === 3 || d.stripes === 'true') this.clap(24, 0.03); if (d.stripes === 'wobbly') this.tone(NOTE(57), 0.5, 0.02, 'triangle', 0.5); break;
     }
   }
 

@@ -108,6 +108,8 @@ canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4p
 .third .rec { width: 8px; height: 8px; border-radius: 50%; background: #e0574a; animation: rec 1s steps(2) infinite; } @keyframes rec { 50% { opacity: .2; } }
 .third b { display: block; font: 400 var(--t-xl)/1.05 var(--display); margin: 2px 0; }
 .third span { font-size: 26px; color: var(--brass); letter-spacing: 2px; }
+.third em { display: block; font: 400 var(--t-s)/1.25 var(--body); font-style: normal; color: var(--cream); margin-top: 2px; }
+.third em.wobbly { color: #f0d79a; }
 .summary .actions { margin-top: 0; } .summary .actions .enamel { width: auto; flex: 1; }
 
 /* prompts and captions */

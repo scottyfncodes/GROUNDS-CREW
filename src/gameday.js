@@ -2,8 +2,8 @@
 // two teams take the field you prepared and play a few scripted moments. Not a baseball engine: a vignette.
 
 import { FIELDERS, DUGOUT, FIRST, SECOND, THIRD, HOME, MOUND, dist } from './geometry.js';
-import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT } from './config.js';
-import { pickPlays, playOf, heldPart, HELD_LINE } from './plays.js';
+import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT, STARS } from './config.js';
+import { pickPlays, pickHome, playOf, heldPart, HELD_LINE } from './plays.js';
 import { mulberry } from './rng.js';
 
 const BASES = [HOME, FIRST, SECOND, THIRD];
@@ -18,30 +18,40 @@ export class GameDay {
     this.daylight = sim.card.dayGame && this.part !== 2; this.opp = this.part === 1 ? sim.card.guest : sim.card.opp;
     this.phase = 'clearing'; this.t = 0; this.pt = 0; this.lights = 0; this.crowd = 0; this.crowdTarget = 0; this.cheer = 0;
     this.board = { on: false, home: 0, away: 0, hits: 0, inning: 1 }; this.caption = ''; this.captionT = 0;
-    this.actors = []; this.ball = null; this.runners = []; this.queue = []; this.playI = 0; this.done = false;
+    this.actors = []; this.ball = null; this.runners = []; this.queue = []; this.playI = 0; this.done = false; this.bat = 'away';
     // the evening is decided up front, so skipping it pays the same as watching it
     // the field at the gates picks the plays: each part kept well makes its good play, each part left its bad one
     this.field = sim.refresh().field; this.card = sim.card; this.met = sim.cardMet(); this.fireworks = this.card.event === 'fireworks'; this.sparks = 0; this.stars = sim.blimpStars(); this.look = sim.outfieldLook(); this.blimp = 0; this.hand = sim.handReport();
     const c = sim.cond, show = sim.mowedDesign ? { kind: 'design', name: sim.mowedDesign.name } : this.hand.share >= 0.5 ? { kind: 'hand' } : sim.patternDone.outfield && sim.patternDone.outfield !== 'classic' ? { kind: 'pattern', name: this.look } : { kind: 'crew' };
-    this.show = show; this.plays = pickPlays({ areas: { ...c.areas, lines: c.lines }, x2: this.card.x2, show }, this.rng, this.part === 1 ? PLAYS_NIGHT.FIRST_GAME : undefined);
-    const book = this.plays.map(playOf), runs = book.reduce((n, p) => n + p.runs, 0);
+    this.show = show;
+    // the visitors bat first: the parts left make their plays. Then the Clovers come to bat, and the parts kept help them.
+    const f = { areas: { ...c.areas, lines: c.lines }, x2: this.card.x2, show, stars: this.stars }, x2 = this.card.x2 || [];
+    const top = pickPlays(f, this.rng, this.part === 1 ? PLAYS_NIGHT.FIRST_GAME : undefined), bottom = pickHome(f, this.rng, this.part === 1 ? 1 : undefined);
+    this.plays = [...top, ...bottom]; this.homeFrom = top.length;
+    const book = this.plays.map(playOf), runs = (side) => book.filter((p) => (p.bat || 'away') === side).reduce((n, p) => n + p.runs, 0);
     // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
-    const win = this.rng() < 0.3 + 0.45 * this.field; let away = runs + Math.floor(this.rng() * 3), home;
-    if (win) home = away + 1 + Math.floor(this.rng() * 3); else { if (!away) away = 1; home = Math.max(0, away - 1 - Math.floor(this.rng() * 2)); }
+    const win = this.rng() < 0.3 + 0.45 * this.field, ar = runs('away'), hr = runs('home'); let away = ar + Math.floor(this.rng() * 3), home = hr + Math.floor(this.rng() * 3);
+    if (win && home <= away) home = away + 1 + Math.floor(this.rng() * 2);
+    if (!win && home >= away) away = home + 1 + Math.floor(this.rng() * 2);
     this.final = { home, away };
-    // the Clovers' runs come in between the visitors' at-bats, an inning or two at a time
+    // the runs scored away from the plays come in between them, an inning or two at a time
     const spread = (n) => { const at = this.plays.map(() => 0); for (let r = 0; r < n; r++) at[1 + Math.floor(this.rng() * (this.plays.length - 1))]++; return at; };
-    this.homeAt = spread(home); this.awayAt = spread(away - runs);   // the visitors' other runs come in between the plays too
-    // the lines for the summary: what the field did tonight, tied to the jobs (the part left first)
-    const tied = book.filter((p) => p.story), order = [...tied.filter((p) => !p.good), ...tied.filter((p) => p.good && (this.card.x2 || []).includes(p.area)), ...tied.filter((p) => p.good)];
-    this.story = [...new Set(order)].map((p) => ({ good: p.good, area: p.area, text: p.story(show) }));
-    // a job skipped that cost nothing still gets its line, so the summary always names the part you left
-    const held = !this.story.some((x) => !x.good) && heldPart({ ...c.areas, lines: c.lines });
-    if (held) this.story.unshift({ good: null, area: held, text: HELD_LINE[held] });
-    this.story = this.story.slice(0, 3);
+    this.homeAt = spread(home - hr); this.awayAt = spread(away - ar);
+    // how true your stripes ran, if the outfield is yours: the broadcast and the crowd say so
+    const judged = this.hand.stripes > 0 && this.hand.share >= STARS.HAND && !sim.mowedDesign, tru = Math.round(this.hand.trueness * 100);
+    this.stripes = judged ? (this.hand.trueness >= STARS.TRUE ? 'true' : this.hand.trueness < STARS.WOBBLY ? 'wobbly' : 'fair') : null;
+    this.remark = { true: 'Ruler-straight stripes, cut by hand.', fair: 'Hand-cut stripes, nearly true.', wobbly: 'Hand-cut, and the stripes wander a little.' }[this.stripes] || '';
+    // the lines for the summary: the job left first, then your stripes, then what the kept field gave the Clovers
+    const tied = book.filter((p) => p.story), line = (p) => ({ good: p.good !== false, area: p.area, text: p.story(show) });
+    const lead = tied.filter((p) => p.good === false).map(line), held = !lead.length && heldPart(f.areas);
+    if (held) lead.push({ good: null, area: held, text: HELD_LINE[held] });
+    if (this.stripes) lead.push({ good: this.stripes === 'true' ? true : this.stripes === 'wobbly' ? false : null, area: 'stripes',
+      text: { true: `Your stripes ran ${tru}% true: ruler-straight from the blimp, and the booth said so.`, fair: `Your stripes ran ${tru}% true: good, not quite blimp-straight.`, wobbly: `Your stripes wandered (${tru}% true). The booth noticed, and so did the crowd.` }[this.stripes] });
+    const rest = [...tied.filter((p) => p.bat === 'home'), ...tied.filter((p) => p.good && !p.bat && x2.includes(p.area)), ...tied.filter((p) => p.good && !p.bat)];
+    this.story = [...lead, ...[...new Set(rest)].map(line)].slice(0, 3);
     // what the game does to the field, decided with the rest of the evening: it shapes tomorrow morning's wear
     const count = (fn) => book.filter(fn).length;
-    this.night = { runs: home + away, hits: count((p) => p.anim === 'hit') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count((p) => p.anim === 'hit' && p.bases >= 2) + Math.floor(this.rng() * 3), ks: count((p) => p.anim === 'k' || p.anim === 'linefoul') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };
+    this.night = { runs: home + away, hits: count((p) => p.anim === 'hit' || p.anim === 'hr') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count((p) => (p.anim === 'hit' && p.bases >= 2) || p.anim === 'hr') + Math.floor(this.rng() * 3), ks: count((p) => p.anim === 'k' || p.anim === 'linefoul') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };
   }
 
   say(text, secs = 2.6) { this.caption = text; this.captionT = secs; this.sim.emit('caption', { text }); }
@@ -49,7 +59,8 @@ export class GameDay {
   actor(team, role, from, to, speed = 46) { const a = { team, role, x: from[0], y: from[1], px: from[0], py: from[1], to: to.slice(), speed, face: to[0] >= from[0] ? 1 : -1, pose: 'stand', moving: false, step: 0, id: team + role }; this.actors.push(a); return a; }
   send(a, to, speed) { a.to = to.slice(); if (speed) a.speed = speed; }
   throwBall(from, to, dur, arc) { this.ball = { from: from.slice(), to: to.slice(), t: 0, dur, arc, x: from[0], y: from[1], z: 3 }; }
-  who(role) { return this.actors.find((a) => a.role === role); }
+  /** A fielder: whichever team is in the field now. */
+  who(role) { const t = this.bat === 'home' ? 'away' : 'home'; return this.actors.find((a) => a.role === role && a.team === t); }
 
   step(dt) {
     this.t += dt; this.pt += dt; const sim = this.sim;
@@ -68,7 +79,7 @@ export class GameDay {
       case 'dusk': if (this.pt > 4.5 && this.daylight) { this.go('lights'); this.board.on = true; this.cheer = 1; this.crowdTarget = 0.9; this.crowd = Math.max(this.crowd, 0.62); this.say('Play ball at Cloverfield Park.', 3.2); sim.emit('organ', {}); }
         else if (this.pt > 4.5) { this.go('lights'); sim.light = 'night'; for (let i = 0; i < 4; i++) this.at(0.3 + i * 0.55, () => { this.lights = (i + 1) / 4; sim.emit('tower', { i }); if (i === 3) { this.board.on = true; this.cheer = 1; this.crowdTarget = 0.9; this.crowd = Math.max(this.crowd, 0.62); this.say('Lights on at Cloverfield Park.', 3.2); sim.emit('organ', {}); } }); } break;
       case 'lights': if (this.pt > 5.4) { this.go('blimp'); sim.emit('blimp', { stars: this.stars, look: this.look }); } break;
-      case 'blimp': this.blimp = Math.min(1, this.pt / 0.6); if (this.pt > 2.2 && !this.oohed) { this.oohed = true; this.cheer = 0.35 + this.stars * 0.22; sim.emit('ooh', { stars: this.stars }); } if (this.pt > 6.2) { this.blimp = 0; this.go('players'); this.takeField(); } break;
+      case 'blimp': this.blimp = Math.min(1, this.pt / 0.6); if (this.pt > 2.2 && !this.oohed) { this.oohed = true; this.cheer = Math.min(1, 0.35 + this.stars * 0.22 + (this.stripes === 'true' ? 0.2 : this.stripes === 'wobbly' ? -0.25 : 0)); sim.emit('ooh', { stars: this.stars, stripes: this.stripes }); } if (this.pt > 6.2) { this.blimp = 0; this.go('players'); this.takeField(); } break;
       case 'players': if (this.pt > 5.2) { this.go('plays'); this.nextPlay(); } break;
       case 'plays': break;
       case 'final': if (this.pt > 3.4) { if (this.fireworks) { this.go('fireworks'); this.say('Fireworks!', 3); } else this.finish(); } break;
@@ -77,15 +88,22 @@ export class GameDay {
   }
   go(phase) { this.phase = phase; this.pt = 0; this.queue.length = 0; }
 
-  // the Clovers take the field they prepared; the visitors bat
+  // the Clovers take the field they prepared; the visitors bat first
   takeField() {
     Object.entries(FIELDERS).forEach(([role, p], i) => { const a = this.actor('home', role, [DUGOUT.home[0] + i * 2, DUGOUT.home[1] + (i % 3) * 3], DUGOUT.home); this.at(0.2 + i * 0.12, () => this.send(a, p, 52)); });
     this.say('Here come the Clovers.', 3);
   }
 
-  batter() { const b = this.actor('away', 'BAT', DUGOUT.away, [-7, 0.5], 40); b.face = 1; this.sim.emit('walkup', {}); return b; }
-  retire(a) { this.send(a, DUGOUT.away, 36); this.at(5, () => { this.actors = this.actors.filter((x) => x !== a); }); }
-  score(n) { if (n > 0) { this.board.away += n; this.cheer = 0.15; this.sim.emit('groan', { n }); } }
+  /** The seventh: the Clovers jog in, the visitors take the field, and the home side comes to bat. */
+  comeToBat() {
+    this.clearBases(); for (const a of this.actors.filter((x) => x.team === 'home')) this.send(a, DUGOUT.home, 64);
+    this.bat = 'home'; this.board.inning = 7; this.say(`Seventh-inning stretch. The Clovers come to bat.`, 3.4); this.sim.emit('organ', {});
+    Object.entries(FIELDERS).forEach(([role, p], i) => { const a = this.actor('away', role, [DUGOUT.away[0] - i * 2, DUGOUT.away[1] + (i % 3) * 3], DUGOUT.away); this.at(0.4 + i * 0.12, () => this.send(a, p, 60)); });
+  }
+  batter() { const b = this.actor(this.bat, 'BAT', DUGOUT[this.bat], [-7, 0.5], 40); b.face = 1; this.sim.emit('walkup', {}); return b; }
+  retire(a) { this.send(a, DUGOUT[a.team], 36); this.at(5, () => { this.actors = this.actors.filter((x) => x !== a); }); }
+  /** Runs on the board for the side at bat: a groan for the visitors', the crowd on its feet for the Clovers'. */
+  score(n) { if (n <= 0) return; if (this.bat === 'home') { this.board.home += n; this.cheer = 1; this.sim.emit('score', { n }); } else { this.board.away += n; this.cheer = 0.15; this.sim.emit('groan', { n }); } }
   /** Everyone on base moves up `adv` bases and the batter `bat` bases (0: out). Returns the runs that scored. */
   advance(adv, bat, bases) {
     let runs = 0; const all = this.runners.map((r) => ({ ...r, go: adv })).concat(bat && bases ? [{ a: bat, base: 0, go: bases }] : []), keep = [];
@@ -100,7 +118,9 @@ export class GameDay {
     this.clearBases();
     if (this.playI >= this.plays.length) { this.go('final'); this.board.home = this.final.home; this.board.away = this.final.away; this.board.inning = 9;
       this.say(this.final.home > this.final.away ? `Clovers win, ${this.final.home}–${this.final.away}.` : `The ${this.opp.short} take it, ${this.final.away}–${this.final.home}.`, 3.4); this.cheer = 1; this.sim.emit('final', { win: this.final.home > this.final.away }); return; }
-    const i = this.playI++, play = playOf(this.plays[i]); this.pt = 0; this.board.inning = Math.min(9, 1 + Math.round(i * 8 / Math.max(1, this.plays.length - 1)));
+    if (this.playI === this.homeFrom && this.bat === 'away') { this.comeToBat(); this.at(5.6, () => this.nextPlay()); return; }
+    const i = this.playI++, play = playOf(this.plays[i]); this.pt = 0;
+    this.board.inning = i >= this.homeFrom ? 7 + (i - this.homeFrom) : Math.min(6, 1 + Math.round(i * 5 / Math.max(1, this.homeFrom - 1)));
     // the Clovers' half: runs come in off screen, said in a line, before the visitors bat again
     const add = this.homeAt[i], them = this.awayAt[i], o0 = add || them ? 2.4 : 0, inn = ORD[Math.max(1, this.board.inning - 1)], N = (n) => NUM[n] || String(n);
     if (them) { this.board.away += them; this.sim.emit('groan', { n: them }); }
@@ -114,7 +134,7 @@ export class GameDay {
     const s = this.show, set = p.set ? p.set(s) : '', o = set ? 1.3 : 0, F = (r) => this.who(r), home = (a, r) => this.at(1.2, () => this.send(a, FIELDERS[r], 30));
     const end = (t) => this.at(t, () => { this.pt = 0; this.queue.length = 0; this.nextPlay(); });
     if (set) this.say(set, 2.4);
-    this.runners = p.on.map((b) => { const a = this.actor('away', 'R' + b, DUGOUT.away, BASES[b], 60); return { a, base: b }; });
+    this.runners = p.on.map((b) => { const a = this.actor(this.bat, 'R' + b, DUGOUT[this.bat], BASES[b], 60); return { a, base: b }; });
     this.pt = 0; const bat = this.batter(), P = F('P'); let t = o + 1.9;
     const pitch = (at) => { this.at(at, () => { if (P) P.pose = 'throw'; this.throwBall(MOUND, [0, 1], 0.5, 1.5); this.sim.emit('pitch', {}); }); this.at(at + 0.45, () => { bat.pose = 'swing'; if (P) P.pose = 'stand'; }); };
     const hit = (at, to, dur, arc) => this.at(at, () => { this.throwBall([0, 1], to, dur, arc); this.sim.emit('crack', {}); });
@@ -128,6 +148,12 @@ export class GameDay {
         pitch(c + 2); this.at(c + 2.6, () => this.sim.emit('whiff', {})); good(c + 2.9); this.at(c + 3.4, () => this.retire(bat)); end(c + 5.2); break;
       case 'wild': this.at(t, () => { if (P) P.pose = 'throw'; this.sim.emit('pitch', {}); }); this.at(c - 0.4, () => { if (P) P.pose = 'stand'; this.throwBall(MOUND, [10, -30], 0.9, 2); this.say(p.say(s), 3.6); this.send(F('C'), [10, -30], 40); });
         this.at(c, () => { bat.pose = 'stand'; this.score(this.advance(1, null, 0)); }); this.at(c + 2.6, () => this.send(F('C'), FIELDERS.C, 30)); this.at(c + 2.4, () => this.retire(bat)); end(c + 4.6); break;
+      case 'bunt': { const spot = [8, 22]; hit(c, spot, 1.1, 0.6);   // a squeeze: the bunt dies on the dirt, the runner comes home
+        this.at(c + 0.1, () => { bat.pose = 'stand'; this.say(p.say(s), 4); this.send(bat, FIRST, 40); if (P) this.send(P, spot, 40); this.score(this.advance(1, null, 0)); });
+        this.at(c + 1.25, () => this.throwBall(spot, FIELDERS['1B'], 0.6, 5)); this.at(c + 1.9, () => { this.retire(bat); if (P) home(P, 'P'); }); end(c + 4.4); break; }
+      case 'hr': { const land = [-196, 342]; let n = 0; hit(c, land, 2.6, 130);   // over the wall, and a trot around the bases
+        this.at(c + 0.1, () => { bat.pose = 'stand'; this.say(p.say(s), 5); this.send(F('LF'), [-170, 296], 56); n = this.advance(4, bat, 4); });
+        this.at(c + 2.6, () => { this.score(n); this.sim.emit('organ', {}); }); this.at(c + 3.4, () => home(F('LF'), 'LF')); end(c + 9.4); break; }
       case 'fly': hit(c, p.spot, 2.3, 70); this.at(c + 0.1, () => { bat.pose = 'stand'; this.send(F(p.fielder), p.spot, 44); this.send(bat, FIRST, 40); this.say(p.say(s), 3.6); });
         this.at(c + 2.4, () => { this.sim.emit('clap', {}); this.cheer = 0.7; this.retire(bat); home(F(p.fielder), p.fielder); }); end(c + 4.5); break;
       case 'ground': { const at = FIELDERS[p.fielder]; hit(c, at, 0.85, 1.5); this.at(c + 0.1, () => { bat.pose = 'stand'; this.send(bat, FIRST, 40); this.say(p.say(s), 3.4); });
@@ -154,9 +180,10 @@ export class GameDay {
     if (dh) rows.push({ label: `Exhibition gate · ${dh.win ? 'won' : 'lost'} ${Math.max(dh.home, dh.away)}–${Math.min(dh.home, dh.away)} vs ${card.guest.short}`, v: dh.paid });
     rows.push({ label: dh ? 'Gate, game two' : 'Gate', v: PAY.gate });
     if (sim.earlyMin && sim.earlyPay()) rows.push({ label: `Gates open early · ${sim.earlyMin >= 60 ? Math.floor(sim.earlyMin / 60) + ' h ' : ''}${Math.round(sim.earlyMin % 60) ? Math.round(sim.earlyMin % 60) + ' min' : ''}`.trim(), v: sim.earlyPay() });
-    if (card.event === 'scout' && this.met) { craft *= 2; rows.push({ label: `Craftsmanship × 2 · the scout noticed`, v: craft }); } else rows.push({ label: `Craftsmanship · field ${Math.round(this.field * 100)}%${parched ? ', browned in the heat' : ''}`, v: craft });
+    // your stripes are part of the craft: true lines add to it, wobbly ones take some away
+    const stripes = this.hand.bonus ? `, your stripes ${Math.round(this.hand.trueness * 100)}% true` : ''; craft = Math.max(0, craft + this.hand.bonus);
+    if (card.event === 'scout' && this.met) { craft *= 2; rows.push({ label: `Craftsmanship × 2 · the scout noticed${stripes}`, v: craft }); } else rows.push({ label: `Craftsmanship · field ${Math.round(this.field * 100)}%${parched ? ', browned in the heat' : ''}${stripes}`, v: craft });
     if (card.event && card.event !== 'scout') rows.push({ label: this.met ? cardLabel(card) : `${cardLabel(card)} · missed`, v: this.met ? card.bonus : 0 });
-    if (this.hand.bonus) rows.push({ label: `Cut by hand · lines ${Math.round(this.hand.trueness * 100)}% true`, v: this.hand.bonus });
     rows.push({ label: `From the blimp · ${'★'.repeat(this.stars)}${'☆'.repeat(3 - this.stars)}`, v: BLIMP[this.stars] });
     const charm = sim.charm(); if (charm) rows.push({ label: 'Park charm', v: charm });
     const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned - (dh ? dh.paid : 0); sim.bucks += paid;

@@ -191,7 +191,7 @@ test('a stripe is judged on how straight and how true it runs', () => {
   assert.ok(judgeStripe(line((y) => 12 + (y - 150) * 0.2), null, { ax: Math.atan2(1, 0.2), arc: false }).q > 0.95, 'no guide: parallel to the last stripe is true');
 });
 
-test('a hand-cut outfield pays, names its pattern, earns the hand bonus and three stars; the crew\'s cut does not', () => {
+test('a hand-cut outfield pays, names its pattern, adds its stripes to craftsmanship and earns three stars; the crew\'s cut does not', () => {
   const { sim, surface } = fresh(); sim.startDrive('classic'); handCutOutfield(sim, surface);
   assert.ok(sim.cond.areas.outfield >= 0.97, `outfield ${sim.cond.areas.outfield}`); assert.equal(sim.paid['mow:outfield'], true); assert.equal(sim.bucks, 40);
   const h = sim.handReport(); assert.ok(h.share > 0.9 && h.trueness >= 0.85 && h.bonus >= 25, JSON.stringify(h));
@@ -199,7 +199,8 @@ test('a hand-cut outfield pays, names its pattern, earns the hand bonus and thre
   // true stripes are rolled flat, so the hand-cut outfield shows more light-and-dark than the crew's
   const contrast = (sf) => { let t = 0, n = 0; for (let q = 0; q < sf.area.length; q += 41) if (sf.area[q] === AR.outfield.id) { n++; t += Math.abs(toneOf(sf.lx[q], sf.ly[q]) - 0.5); } return t / n; };
   surface.finishAll(); sim.refresh(); assert.equal(sim.blimpStars(), 3);
-  sim.openGates(); sim.gameday.skip(); const row = sim.summary.rows.find((r) => r.label.startsWith('Cut by hand')); assert.ok(row && row.v === h.bonus);
+  sim.openGates(); sim.gameday.skip(); const row = sim.summary.rows.find((r) => r.label.startsWith('Craftsmanship')); assert.match(row.label, new RegExp(`your stripes ${Math.round(h.trueness * 100)}% true`));
+  assert.ok(!sim.summary.rows.some((r) => r.label.startsWith('Cut by hand')), 'the stripes are part of the craft, not a row of their own');
   const crew = fresh(); crew.sim.assign('gus', 'mow:outfield', 'classic'); until(crew.sim, () => !crew.sim.jobs['mow:outfield'], 400); crew.surface.finishAll(); crew.sim.refresh();
   assert.ok(contrast(surface) > contrast(crew.surface) * 1.08, `contrast ${contrast(surface).toFixed(3)} vs crew ${contrast(crew.surface).toFixed(3)}`); assert.equal(crew.sim.handReport().bonus, 0); assert.equal(crew.sim.blimpStars(), 2); crew.sim.openGates(); crew.sim.gameday.skip(); assert.ok(sim.summary.total > crew.sim.summary.total, 'hand-cut done well pays better');
 });
@@ -212,7 +213,7 @@ test('a design is driven in by hand: one pass up and down the lanes lays the dra
   const m = maskOf(sim.design); let ok = 0, bad = 0; for (let q = 0; q < surface.area.length; q += 37) if (surface.area[q] === AR.outfield.id) { const i = q % 1240, j = (q / 1240) | 0, want = !m(wx(i), wy(j)); light(surface, q) === want ? ok++ : bad++; }
   assert.ok(bad / (ok + bad) < 0.12, `${bad} of ${ok + bad} texels wrong`);
   // the blimp loves a drawing: three stars a little sooner than true lines, two on a decent field, one on a poor one
-  sim.refresh(); sim.cond = { ...sim.cond, field: 0.96 }; assert.equal(sim.blimpStars(), 3); const drawn = sim.mowedDesign; sim.mowedDesign = null; assert.equal(sim.blimpStars(), 2, 'true lines want a near-perfect field');
+  sim.refresh(); sim.cond = { ...sim.cond, field: 0.95 }; assert.equal(sim.blimpStars(), 3); const drawn = sim.mowedDesign; sim.mowedDesign = null; assert.equal(sim.blimpStars(), 2, 'true lines want a near-perfect field');
   sim.cond = { ...sim.cond, field: 0.98 }; assert.equal(sim.blimpStars(), 3, 'true lines on a near-perfect field');
   sim.mowedDesign = drawn; sim.cond = { ...sim.cond, field: 0.86 }; assert.equal(sim.blimpStars(), 2); sim.cond = { ...sim.cond, field: 0.8 }; assert.equal(sim.blimpStars(), 1);
 });
@@ -296,7 +297,7 @@ test('driving is never the slow option: a clean hand-cut of the outfield takes n
   // the U-turn at the wall lands on the next lane, going the other way, in a couple of seconds
   assert.ok(turns.reduce((n, t) => n + t.secs, 0) / turns.length < 2.5, 'quick U-turns on average');
   for (const t of turns) { assert.ok(Math.abs(t.x - t.want) < 4, `landed ${t.x.toFixed(1)} for lane ${t.want}`); assert.ok(t.secs < 4, `turn took ${t.secs.toFixed(2)} s`); assert.ok(Math.sin(t.h) * (t.up ? 1 : -1) > 0.9); }
-  const h = you.sim.handReport(); assert.ok(h.share > 0.9 && h.trueness > 0.85 && h.bonus === 30, JSON.stringify(h));
+  const h = you.sim.handReport(); assert.ok(h.share > 0.9 && h.trueness > 0.9 && h.bonus >= 25, JSON.stringify(h));
 });
 
 import { mulberry } from '../src/rng.js';
@@ -475,7 +476,7 @@ test('checkerboard and diamonds: the outfield takes them once the Better Mower f
     assert.ok(s.assign('gus', 'mow:outfield', p).ok); const t = until(s, () => !s.jobs['mow:outfield'], 260); assert.ok(t < 190 && s.mode === 'day', `${p} took ${t.toFixed(1)} s of a 200 s day`); assert.equal(s.patternDone.outfield, p);
     // a two-way cut is a showpiece for the blimp: it holds two stars on a decent field, three on a near-perfect one
     s.cond = { ...s.refresh(), field: 0.86 }; assert.equal(s.blimpStars(), 2, `${p} at 86%`); s.cond = { ...s.cond, field: 0.98 }; assert.equal(s.blimpStars(), 3);
-    s.patternDone.outfield = 'classic'; s.cond = { ...s.cond, field: 0.86 }; assert.equal(s.blimpStars(), 1, 'plain stripes at 86%'); }
+    s.patternDone.outfield = 'classic'; s.cond = { ...s.cond, field: 0.86 }; assert.equal(s.blimpStars(), 2, 'plain stripes at 86%'); s.cond = { ...s.cond, field: 0.84 }; assert.equal(s.blimpStars(), 1, 'plain stripes at 84%'); }
   sim.upgrades.mower = true; assert.ok(sim.requests().includes('checker'), 'a special request may ask for a checkerboard once it fits');
   // a request for one keeps the crew on the rider most of the day, so it pays more than ignoring it costs, and the card says whose job it is
   const day = [...Array(40)].map((_, i) => i + 2).find((d) => tonight(1948, d).event === 'pattern'), big = tonight(1948, day, ['checker']), plain = tonight(1948, day, ['classic']);
@@ -549,4 +550,46 @@ test('what a decision is worth: a job pays what its part counts for tonight, and
   // craftsmanship: nothing at PAY.craftFrom, the full rate on a perfect field, so four points of field are worth a job
   const craft = (f) => { const { sim: s, surface } = fresh(); surface.finishAll(); s.refresh(); s.openGates(); const gd = s.gameday; gd.field = f; gd.skip(); return s.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v; };
   assert.equal(craft(PAY.craftFrom), 0); assert.equal(craft(1), PAY.craft); assert.ok(craft(0.94) - craft(0.9) >= 10, `${craft(0.94)} vs ${craft(0.9)}`);
+});
+
+// ---- Phase 3 follow-up: driving skill in the stars, crew-only nights, both teams bat ----
+import { pickHome } from '../src/plays.js';
+import { STARS, HAND_BONUS } from '../src/config.js';
+
+test('driving skill changes the night: true stripes lift the stars and the craft, wobbly ones cap at two and cost a little', () => {
+  const { sim, surface } = fresh(); surface.finishAll(); sim.refresh(); sim.card = { ...sim.card, x2: [], hero: 'full' };
+  const hand = (trueness, share = 1) => { sim.handReport = () => ({ share, trueness, stripes: 12, bonus: 0 }); };
+  const at = (field) => { sim.cond = { ...sim.cond, field }; return sim.blimpStars(); };
+  hand(0.95); assert.equal(at(0.955), 3, 'true lines on a decent field: a third star'); hand(0.88); assert.equal(at(0.955), 2, 'fair lines need a better field');
+  hand(0.8); assert.equal(at(0.99), 2, 'a wobbly cut caps the night at two'); assert.equal(at(0.86), 2, 'and never costs a star below what the field earns');
+  sim.handReport = Sim.prototype.handReport; assert.equal(at(0.86), 2, 'the crew\'s cut: two stars on a good field'); assert.equal(at(0.84), 1);
+  // the craft: a share of HAND_BONUS by how true, nothing at WOBBLY, less than nothing under it
+  const bonus = (tru) => { sim.hand.list = [{ of: true, len: 300, q: tru }]; surface.handShare = () => 1; return Sim.prototype.handReport.call(sim).bonus; };
+  assert.equal(bonus(0.95), HAND_BONUS); assert.equal(bonus(STARS.WOBBLY), 0); assert.ok(bonus(0.8) < 0, 'a wobbly cut takes some away');
+});
+
+test('one star is for something plainly left: a part that counts double tonight under NEGLECT', () => {
+  const { sim, surface } = fresh(); surface.finishAll(); sim.refresh(); sim.card = { ...sim.card, x2: ['mound'] };
+  sim.cond = { ...sim.cond, field: 0.9 }; assert.equal(sim.blimpStars(), 2);
+  sim.cond = { ...sim.cond, areas: { ...sim.cond.areas, mound: STARS.NEGLECT - 0.05 } }; assert.equal(sim.blimpStars(), 1, 'the mound counted double and was left');
+  sim.card = { ...sim.card, x2: ['outfield'] }; assert.equal(sim.blimpStars(), 2, 'a part that only counts once can wait');
+});
+
+test('both teams bat: the visitors first, then the Clovers, and every night has a moment worth cheering', () => {
+  const all = (v) => ({ outfield: v, infield: v, foul: v, skin: v, mound: v, lines: v });
+  // a kept field gives the Clovers their plays, double parts first; a field that gave them nothing still gets the home run
+  assert.deepEqual(pickHome({ areas: all(1), x2: ['skin'] }, mulberry(1), 2)[0], 'c-bunt'); assert.deepEqual(pickHome({ areas: all(0.5), x2: [] }, mulberry(1)), ['c-hr']);
+  assert.ok(pickHome({ areas: all(1), x2: [], stars: 3 }, mulberry(1)).includes('c-hr'), 'a night to remember has its home run');
+  for (const leave of [null, 'skin']) { const { sim, surface } = fresh(); sim.day = 3; sim.card = tonight(sim.seed, 3); surface.finishAll(); if (leave) spoil(surface, AR[leave].id); sim.refresh(); sim.openGates();
+    const gd = sim.gameday, sides = gd.plays.map((id) => playOf(id).bat || 'away'), home = gd.plays.slice(gd.homeFrom).map(playOf);
+    assert.ok(home.length >= 1 && sides.lastIndexOf('away') < sides.indexOf('home'), sides.join()); assert.ok(gd.final.home >= home.reduce((n, p) => n + p.runs, 0));
+    // watching it to the end gives the same board and the same pay as skipping it
+    const want = { ...gd.final }; let k = 0; while (sim.mode === 'gameday' && k++ < 80000) sim.step(FEEL.SIM_DT);
+    assert.deepEqual({ home: sim.summary.home, away: sim.summary.away }, want); }
+});
+
+test('the broadcast and the summary say how true your stripes ran', () => {
+  const { sim, surface } = fresh(); sim.startDrive('classic'); handCutOutfield(sim, surface); sim.parkDrive(); surface.finishAll(); sim.refresh(); sim.openGates();
+  const gd = sim.gameday; assert.equal(gd.stripes, 'true'); assert.match(gd.remark, /Ruler-straight/); assert.ok(gd.story.some((x) => x.area === 'stripes' && x.good === true && /% true/.test(x.text)));
+  const crew = fresh(); crew.surface.finishAll(); crew.sim.refresh(); crew.sim.openGates(); assert.equal(crew.sim.gameday.stripes, null); assert.equal(crew.sim.gameday.remark, '');
 });
