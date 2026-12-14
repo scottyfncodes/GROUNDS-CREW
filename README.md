@@ -77,18 +77,22 @@ with it the crew finishes either in a day.
 
 ## The night reacts to the field
 
-The Clovers take the field you prepared and the visitors bat. Every part of the field has a play it makes when it is
-kept and one it makes when it is left: true hops and a double play on dragged dirt, a bad hop over the shortstop on dirt
-nobody dragged, a strikeout off a freshly raked mound or a wild pitch from a pitcher slipping in the hole, a close call
-settled by fresh chalk or argued over on faded chalk. A part left undone costs a run. Each night plays five or six of
-them (`src/plays.js`), picked up front from the seed and the field at the gates, so skipping the game pays exactly what
-watching it does. The captions call out your stripes, your drawing or the pattern you cut, and the summary's "What your
-field did tonight" ties two or three of the plays to the jobs done and left. A job skipped that held up
-makes no play, but the summary still names it.
+The visitors bat first, on the field you prepared. Every part of the field has a play it makes when it is kept and one
+it makes when it is left: true hops and a double play on dragged dirt, a bad hop over the shortstop on dirt nobody
+dragged, a strikeout off a freshly raked mound or a wild pitch from a pitcher slipping in the hole, a close call settled
+by fresh chalk or argued over on faded chalk. A part left undone costs a run. Then, at the seventh-inning stretch, the
+Clovers come to bat, and the parts you kept help them: a true hop through trimmed grass, a ball that runs on the fresh-cut
+outfield to the wall, a squeeze bunt that dies on smooth dirt, a liner that kicks up fresh chalk. Every night has at
+least one Clovers moment, and a night to remember has its home run. The plays (`src/plays.js`) are picked up front from
+the seed and the field at the gates, so skipping the game pays exactly what watching it does. The captions call out your
+stripes, your drawing or the pattern you cut, and the summary's "What your field did tonight" ties the plays to the jobs
+done and left. A job skipped that held up makes no play, but the summary still names it.
 
-The blimp gives two stars to a good ordinary night and three to a night worth remembering: a showpiece (true lines cut
-by hand, a drawing, a checkerboard or diamonds) on a near-perfect field. How good the field looks raises the Clovers'
-chance of winning; finish first and a pennant banner goes up on the outfield wall for good.
+The blimp gives two stars to a good night (an 85% field with nothing that counts double tonight plainly left) and three
+to a night worth remembering: a showpiece on a near-perfect field. A hand-cut outfield is judged on its stripes. True
+lines (90%+) lift the blimp's reading and add to the craftsmanship pay, and the broadcast and the crowd say so. Wobbly
+lines (under 85%) cap the night at two stars and take a little off the craft. How good the field looks raises the
+Clovers' chance of winning; finish first and a pennant banner goes up on the outfield wall for good.
 
 ## Testing hooks
 

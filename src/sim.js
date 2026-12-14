@@ -105,9 +105,12 @@ export class Sim {
    */
   blimpStars() {
     const c = this.cond || this.refresh(), p = PATTERNS.find((x) => x.id === this.patternDone.outfield), drawn = !!(this.mowedDesign && this.mowedDesign.cells >= 20), big = !!(p && p.big), h = this.handReport();
-    const show = drawn || big || h.share * h.trueness >= 0.6;
-    if ((show && c.field >= STARS.THREE) || (drawn && c.field >= STARS.DRAWING)) return 3;
-    if (c.field >= STARS.TWO || ((drawn || big) && c.field >= STARS.SHOWPIECE)) return 2;
+    // a hand-cut outfield is read through its stripes: true lines lift the reading, wobbly ones cap the night at two
+    const hand = h.stripes > 0 && h.share >= STARS.HAND, wobbly = hand && !drawn && h.trueness < STARS.WOBBLY;
+    const lift = hand ? STARS.STRIPE * Math.max(0, h.trueness - STARS.WOBBLY) * Math.min(1, h.share / 0.9) : 0, look = c.field + lift;
+    const show = drawn || big || (hand && !wobbly), left = (this.card.x2 || []).some((a) => (a === 'lines' ? c.lines : c.areas[a]) < STARS.NEGLECT);
+    if (!wobbly && ((show && look >= STARS.THREE) || (drawn && look >= STARS.DRAWING))) return 3;
+    if (look >= STARS.TWO && !left) return 2;
     return 1;
   }
   /** The name of what is in the outfield tonight. */
@@ -115,10 +118,13 @@ export class Sim {
   /** Today's hand-cut outfield: how much of it is yours, and how true your stripes run (length-weighted). */
   handReport() {
     // short wandering touch-up passes (under 100 ft, not lined up with anything) never count against your lines
-    let len = 0, ql = 0, n = 0; for (const s of this.hand.list) if (s.of && (s.len >= 100 || s.q >= 0.6)) { len += s.len; ql += s.len * s.q; n++; }
+    // a touch-up day is patch work, not stripes: there are no lines to judge
+    let len = 0, ql = 0, n = 0; if (this.card.hero !== 'touchup') for (const s of this.hand.list) if (s.of && (s.len >= 100 || s.q >= 0.6)) { len += s.len; ql += s.len * s.q; n++; }
     const share = this.surface.handShare(AREAS.outfield.id), c = this.cond || this.refresh(), trueness = len ? ql / len : 0;
-    // the bonus grows with how much of the outfield is yours (all of it from 90%) and how true your lines run
-    const bonus = share >= 0.15 && c.areas.outfield >= 0.97 ? Math.round((HAND_BONUS * trueness * Math.min(1, share / 0.9)) / 5) * 5 : 0;
+    // what your stripes add to craftsmanship: more the more of the outfield is yours (all of it from 90%) and the truer the
+    // lines run; nothing at WOBBLY, and less than nothing under it. A cut left unfinished adds nothing.
+    const q = Math.max(-0.5, Math.min(1, (trueness - STARS.WOBBLY) / (0.95 - STARS.WOBBLY))), w = HAND_BONUS * Math.min(1, share / 0.9) * q;
+    const bonus = share < 0.15 || !len || (w > 0 && c.areas.outfield < 0.97) ? 0 : Math.round(w / 5) * 5;
     return { share, trueness, stripes: n, bonus };
   }
   /** A groundskeeper says something, now and then. */

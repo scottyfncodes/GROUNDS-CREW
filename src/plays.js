@@ -1,7 +1,8 @@
 // The night's plays come from the field. Every part of the field has a play it makes when it is kept well and one it
 // makes when it is left: true hops and a double play on dragged dirt, a bad hop on dirt nobody dragged. The night is
 // picked up front from the seed and the field at the gates, so skipping the game pays exactly what watching it does.
-// The Clovers take the field and the visitors bat: a part of the field left undone costs a run on the board.
+// The visitors bat first: a part of the field left undone costs a run on their side of the board. Then the Clovers come to
+// bat, and a part kept well gives them something: a true hop, a ball that runs on fast grass, a bunt that dies on smooth dirt.
 
 import { PLAYS_NIGHT } from './config.js';
 
@@ -52,6 +53,21 @@ export const PLAY_BOOK = [
   { id: 'k', area: null, good: null, on: [], anim: 'k', runs: 0, say: () => 'Swing and a miss. Strike three.' },
   { id: 'fly', area: null, good: null, on: [], anim: 'fly', spot: [-140, 250], fielder: 'LF', runs: 0, say: () => 'Lifted to left… caught. One away.' },
   { id: 'ground', area: null, good: null, on: [], anim: 'ground', fielder: 'SS', runs: 0, say: () => 'Grounder to short. Out at first.' },
+  // the Clovers' half (bat: 'home'): where a well-kept field helps the home side. `runs` go on the Clovers' side of the board.
+  { id: 'c-hop', bat: 'home', area: 'infield', good: true, on: [2], anim: 'hit', spot: [-82, 176], fielder: 'LF', bases: 1, adv: 2, runs: 1,
+    set: () => 'Clovers runner on second.', say: () => 'A true hop through the trimmed infield grass, past a diving shortstop. Base hit, and the run scores!',
+    story: () => 'The trimmed infield grass gave the Clovers a true hop: a base hit and a run.' },
+  { id: 'c-gap', bat: 'home', area: 'outfield', good: true, on: [1], anim: 'hit', spot: [122, 318], fielder: 'CF', bases: 2, adv: 3, runs: 1,
+    set: () => 'Clovers runner on first.', say: (s) => `Into the gap, and it runs on ${look(s)} all the way to the wall. A double, and the run comes around!`,
+    story: (s) => `A ball into the gap ran on ${look(s)} all the way to the wall: a double and a Clovers run.` },
+  { id: 'c-bunt', bat: 'home', area: 'skin', good: true, on: [3], anim: 'bunt', runs: 1,
+    set: () => 'Clovers runner on third.', say: () => 'Squeeze! The bunt dies right where they wanted it on the smooth dirt, and the run scores.',
+    story: () => 'The smooth dirt took a Clovers squeeze bunt just right: a run.' },
+  { id: 'c-fair', bat: 'home', area: 'lines', good: true, on: [1], anim: 'hit', spot: [130, 120], fielder: 'RF', bases: 2, adv: 3, runs: 1,
+    set: () => 'Clovers runner on first.', say: () => 'Down the line… it kicks up chalk. Fair! The fresh line settles it: a double, and a run.',
+    story: () => 'A Clovers liner kicked up the fresh chalk: fair, a double and a run.' },
+  { id: 'c-hr', bat: 'home', area: null, good: null, on: [], anim: 'hr', runs: 1,
+    say: () => 'Gone! Over the wall in left, and the whole park is on its feet.', story: () => 'A Clovers home run, and the whole park on its feet.' },
 ];
 const BOOK = Object.fromEntries(PLAY_BOOK.map((p) => [p.id, p]));
 
@@ -63,7 +79,7 @@ const BOOK = Object.fromEntries(PLAY_BOOK.map((p) => [p.id, p]));
  */
 export function pickPlays(f, rng, n = P.COUNT[0] + Math.floor(rng() * (P.COUNT[1] - P.COUNT[0] + 1))) {
   const v = (a) => (a === 'lines' ? f.areas.lines : f.areas[a]), parts = ['outfield', 'infield', 'foul', 'skin', 'mound', 'lines'];
-  const play = (a) => PLAY_BOOK.find((p) => p.area === a && p.good === (v(a) >= P.GOOD) && (p.good || v(a) < P.BAD) && !(a === 'outfield' && p.id === 'of-catch'));
+  const play = (a) => PLAY_BOOK.find((p) => !p.bat && p.area === a && p.good === (v(a) >= P.GOOD) && (p.good || v(a) < P.BAD) && !(a === 'outfield' && p.id === 'of-catch'));
   const bad = parts.filter((a) => v(a) < P.BAD).sort((a, b) => v(a) - v(b)).slice(0, P.BAD_MAX).map((a) => play(a).id);
   const out = [...bad], add = (id) => { if (id && !out.includes(id) && out.length < n) out.push(id); };
   for (const a of f.x2 || []) { const p = play(a); if (p) add(p.id); }
@@ -75,6 +91,18 @@ export function pickPlays(f, rng, n = P.COUNT[0] + Math.floor(rng() * (P.COUNT[1
   return [out[0], ...rest].slice(0, n);
 }
 export const playOf = (id) => BOOK[id];
+
+/**
+ * The Clovers' half: up to `n` (PLAYS_NIGHT.HOME) moments where the field helps the home side, from the parts kept at GOOD
+ * (tonight's double parts first). A night to remember (three stars) brings the home run; a night where the field gave the
+ * Clovers nothing still has one moment worth cheering, and that is the home run too.
+ */
+export function pickHome(f, rng, n = P.HOME[0] + Math.floor(rng() * (P.HOME[1] - P.HOME[0] + 1))) {
+  const v = (a) => (a === 'lines' ? f.areas.lines : f.areas[a]), home = PLAY_BOOK.filter((p) => p.bat === 'home' && p.area);
+  const x2 = f.x2 || [], kept = home.filter((p) => v(p.area) >= P.GOOD).sort((a, b) => (x2.includes(b.area) - x2.includes(a.area)) || v(b.area) - v(a.area));
+  const out = (f.stars === 3 ? ['c-hr'] : []).concat(kept.map((p) => p.id)).slice(0, n);
+  return out.length ? out : ['c-hr'];
+}
 
 /** The summary's line for a job skipped today that cost nothing: the part is between BAD and HELD, so it made no play. */
 export const HELD_LINE = {
