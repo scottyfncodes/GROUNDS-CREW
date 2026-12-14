@@ -40,7 +40,7 @@ export class GameDay {
     // how true your stripes ran, if the outfield is yours: the broadcast and the crowd say so
     const judged = this.hand.stripes > 0 && this.hand.share >= STARS.HAND && !sim.mowedDesign, tru = Math.round(this.hand.trueness * 100);
     this.stripes = judged ? (this.hand.trueness >= STARS.TRUE ? 'true' : this.hand.trueness < STARS.WOBBLY ? 'wobbly' : 'fair') : null;
-    this.remark = { true: 'Ruler-straight stripes, cut by hand.', fair: 'Hand-cut stripes, nearly true.', wobbly: 'Hand-cut, and the stripes wander a little.' }[this.stripes] || '';
+    this.remark = { true: 'Ruler-straight, every stripe. The crowd sees it too.', fair: 'Nearly true, stripe to stripe.', wobbly: 'The stripes wander a little tonight.' }[this.stripes] || '';
     // the lines for the summary: the job left first, then your stripes, then what the kept field gave the Clovers
     const tied = book.filter((p) => p.story), line = (p) => ({ good: p.good !== false, area: p.area, text: p.story(show) });
     const lead = tied.filter((p) => p.good === false).map(line), held = !lead.length && heldPart(f.areas);
