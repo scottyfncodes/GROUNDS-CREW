@@ -1,6 +1,7 @@
 # Phase 4 plan: a long arc
 
-This file holds what the brief and later reviews have settled for Phase 4. Nothing here is built yet.
+This file holds what the brief and later reviews settled for Phase 4. It is built: see `docs/audit/phase-4.md` for what
+shipped and the measurements.
 
 ## From the brief
 - **The economy.** Re-curve it so there is always something to save for across at least three seasons.

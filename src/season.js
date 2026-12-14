@@ -160,7 +160,7 @@ export function cardMet(card, cond, patternDone, f = {}) {
 }
 
 /** How likely a club is to win any game in season `n`: by its place in the list, every club better each season, the rival (a newcomer too) best. */
-export function strength(n, i, rival) { return 0.32 + (rival ? OPPONENTS.length - 1 : i) * 0.045 + Math.min(LEAGUE.MAX, LEAGUE.STEP * (n - 1)) + (rival ? LEAGUE.RIVAL : 0); }
+export function strength(n, i, rival) { return LEAGUE.BASE + (rival ? OPPONENTS.length - 1 : i) * LEAGUE.SPREAD + Math.min(LEAGUE.MAX, LEAGUE.STEP * (n - 1)) + (rival ? LEAGUE.RIVAL : 0); }
 /** The other clubs' records after `games` games, seeded so they never change once played. */
 export function league(seed, season, games, clovers) {
   const r0 = rivalOf(season).id, teams = teamsOf(season).map((o, i) => { const r = mulberry(seed * 13 + season * 977 + i * 31), p = strength(season, i, o.id === r0); let w = 0; for (let g = 0; g < games; g++) if (r() < p) w++; return { id: o.id, name: o.short, w, l: games - w, team: o }; });

@@ -178,11 +178,12 @@ export const NEWCOMERS = [
 /** Each season's rival (then round again): the rivalry night and the finale are against them. */
 export const RIVALS = ['foxes', 'rams', 'comets'];
 /**
- * The league gets tougher: every club's chance of a win rises by STEP a season (up to MAX), the rival's by RIVAL more, and
- * the Clovers' own chance at home falls by HOME a season for two seasons (a kept field still decides most of it). TOP: a top-two finish
- * earns a best-of-three home series (WINS to take it).
+ * The league: a club wins BASE of its games, SPREAD more for each place up the table, and every club's chance rises by STEP a
+ * season (up to MAX); the rival plays like the best club plus RIVAL. The Clovers' own chance at home falls by HOME a season for
+ * two seasons, and by POST against a postseason opponent (a kept field still decides most of it). TOP: a top-two finish earns
+ * a best-of-three home series (WINS to take it).
  */
-export const LEAGUE = { STEP: 0.03, MAX: 0.09, RIVAL: 0.05, HOME: 0.04, TOP: 2, WINS: 2 };
+export const LEAGUE = { BASE: 0.38, SPREAD: 0.05, STEP: 0.03, MAX: 0.09, RIVAL: 0.05, HOME: 0.04, POST: 0.06, TOP: 2, WINS: 2 };
 /**
  * The day's card: something about tonight that makes a choice matter. Bonuses are paid at the gate. `gate` moves the
  * gates (minutes after midnight); `hero` is the job worth doing with your own hands today: the full cut, a quick touch-up
@@ -192,7 +193,7 @@ export const LEAGUE = { STEP: 0.03, MAX: 0.09, RIVAL: 0.05, HOME: 0.04, TOP: 2, 
 export const EVENTS = {
   art: { name: 'Draw for the blimp', bonus: 40, hero: 'trace', x2: ['outfield'], low: 'lines' },
   // a two-way cut (checkerboard, diamonds) keeps the crew on the rider most of the day, so the manager pays for the showpiece
-  pattern: { name: 'Special request', bonus: 40, bigBonus: 100, hero: 'full', bigHero: 'split', x2: ['outfield'], low: 'mound' },
+  pattern: { name: 'Special request', bonus: 40, bigBonus: 120, hero: 'full', bigHero: 'split', x2: ['outfield'], low: 'mound' },
   scout: { name: 'Scout in the stands', bonus: 0, x2: ['skin', 'infield'], low: 'foul' },
   rain: { name: 'Rain overnight', bonus: 30, x2: ['skin'], low: 'lines' },
   kids: { name: "Kids' Day", bonus: 30, x2: ['lines'], low: 'mound' },

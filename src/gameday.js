@@ -33,7 +33,7 @@ export class GameDay {
     const book = this.plays.map(playOf), runs = (side) => book.filter((p) => (p.bat || 'away') === side).reduce((n, p) => n + p.runs, 0);
     // a well-kept park is worth something: the Clovers play better at home on a field they are proud of
     // a tougher league each season: the field still decides most of it
-    const win = this.rng() < 0.3 + 0.45 * this.field - LEAGUE.HOME * Math.min(2, this.card.season - 1), ar = runs('away'), hr = runs('home'); let away = ar + Math.floor(this.rng() * 3), home = hr + Math.floor(this.rng() * 3);
+    const win = this.rng() < 0.3 + 0.45 * this.field - LEAGUE.HOME * Math.min(2, this.card.season - 1) - (this.card.post ? LEAGUE.POST : 0), ar = runs('away'), hr = runs('home'); let away = ar + Math.floor(this.rng() * 3), home = hr + Math.floor(this.rng() * 3);
     if (win && home <= away) home = away + 1 + Math.floor(this.rng() * 2);
     if (!win && home >= away) away = home + 1 + Math.floor(this.rng() * 2);
     this.final = { home, away };

@@ -72,8 +72,28 @@ is your call; if you want a hint, **Ask Gus** on the Tasks sheet. What last nigh
 up the skin, a blowout wears the outfield, a quiet game leaves the chalk mostly whole. So the worst corner of the field,
 and the job worth leaving, changes from day to day.
 
-Checkerboard and Diamonds cross the outfield twice, so they are locked on the outfield until you buy the Better Mower;
-with it the crew finishes either in a day.
+Checkerboard and Diamonds cross the outfield twice, so they are locked on the outfield until you buy the Better Mower.
+The old red rider stays in the yard once the green one arrives, so from then on two mowers can run at once: drive one
+direction of a Checkerboard or Diamonds yourself and **Split it** with a groundskeeper on the red mower, who takes the
+other direction. A big request met that way is the best-paying night of its week.
+
+## The long arc
+
+The purse has something worth saving for across three seasons (`UPGRADES` in `src/config.js`, about 14,000 in all):
+charm (bunting, flowers, ivy), equipment (Pattern Book, drag mat, infield tarp, the Better Mower, sprinklers, a line
+machine), the crew (Pearl joins; each groundskeeper can be trained, then mastered) and the park itself, in three tiers
+that each fill more seats and pay a bigger gate: outfield bleachers, a video scoreboard, and an upper deck. The tarp
+keeps a rain day's infield dry, the sprinklers water a heat wave on their own, and the line machine chalks twice as fast.
+
+Every groundskeeper has a specialty (Gus mows, Frankie drags, Pearl chalks): quicker at it from the start, and quicker
+again with training and mastery. Tap one for their specialty, level and story, which grows a line at a time.
+
+Each season changes something: a new club joins (the Rams in season two, the Comets in three), the rival changes, the
+league gets tougher, new cards are dealt (the Home Run Derby, Old-Timers' Day, the All-Star night) and every bonus pays
+more. Finish in the top two and the season ends with a best-of-three home series; win it and the title is yours for good.
+
+**Save codes.** Settings → Save code copies this morning's park as text (progress, not today's grass); **Load a code**
+on another device checks the code by loading it into a park of its own before it replaces anything.
 
 ## The night reacts to the field
 
@@ -98,4 +118,4 @@ Clovers' chance of winning; finish first and a pennant banner goes up on the out
 
 `window.__game` exposes `state`, `day`, `bucks`, `stats` (grass, dirt, lines, field, stripes), `clock` (minutes, gate,
 light), `crew` (what each groundskeeper is doing), `drive`, `hand` and `test` (`assign`, `advance`, `clockTo`,
-`finishAll`, `skipGame`, `drive.*`) for automated play and captures.
+`finishAll`, `skipGame`, `drive.*`) for automated play and captures; `exportCode()` and `importCode(text)` drive save codes.

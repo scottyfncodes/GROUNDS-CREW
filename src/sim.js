@@ -265,6 +265,13 @@ export class Sim {
       text = `Split the ${c.pattern === 'checker' ? 'checkerboard' : 'diamonds'} with me, boss: you one way on the green mower, me the other on the red. ${text}`;
     return { who: gus.name, id: gus.id, text };
   }
+  /**
+   * The park as it stands at dawn, for a save code: its progress, not today's grass (a code is short, and loading one starts
+   * that morning afresh). Taken at the start of each day, so a code never carries today's pay twice.
+   */
+  snapshot() { return { day: this.day, bucks: this.bucks - this.earned, seed: this.seed, upgrades: { ...this.upgrades }, patterns: { ...this.patterns }, tutorial: this.tutorial, record: { ...this.record }, season: { ...this.season }, banners: this.banners.slice(), titles: this.titles.slice(), post: this.post ? { ...this.post } : null, offDays: this.offDays, design: packDesign(this.design), designName: this.designName, designsMowed: this.designsMowed, lastNight: this.lastNight, asked: this.card.pattern }; }
+  /** What a save code holds: this morning's park. */
+  codeState() { return this.dawn && this.dawn.day === this.day ? this.dawn : this.snapshot(); }
   /** Ask Gus: his answer is kept for the rest of the day (and in the save), as he gave it. */
   askGus() { const a = this.advice(); this.gus = { day: this.day, text: a.text }; return a; }
   _plan(todo) {
@@ -462,7 +469,7 @@ export class Sim {
     this.clock = DAY.START; this.gate = this.card.gate; this.watered = 0; this.sprinklers = []; this.facts = {}; this.earlyMin = 0; this.dh = null; this.handoff = null; this.split = null; this.outfieldBy = null;
     if (this.card.event === 'heat' && this.upgrades.sprinklers) { this.watered = 1; this.sprinklers = [0, 1, 2, 3]; }   // the system waters a heat wave itself
     this.workers.forEach((w) => { w.x = w.px = w.home[0]; w.y = w.py = w.home[1]; w.path = null; w.state = ST.IDLE; w.pose = 'stand'; w.moving = false; w.idleT = 1 + this.rng() * 4; });
-    this.morning = { ...this.refresh().areas }; this.emit('newday'); this.sayT = 0;
+    this.morning = { ...this.refresh().areas }; this.dawn = this.snapshot(); this.emit('newday'); this.sayT = 0;
     const talker = this.workers[this.day % this.workers.length], ev = this.card.event;
     if (ev === 'playoff') this.say(talker, this.card.post === 1 ? 'Postseason, boss. Full house tonight.' : `Game ${this.card.post}, boss. Let\'s give \'em a field.`, 4);
     else if (ev === 'rain') this.say(talker, this.upgrades.tarp ? 'Tarp kept her dry, boss.' : 'Infield\'s a swamp, boss.', 4); else if (ev === 'heat') this.say(talker, this.upgrades.sprinklers ? 'Hot one. Sprinklers did the watering.' : 'Hot one. Grass\'ll want water.', 4); else if (this.card.hero === 'touchup') this.say(talker, 'Cool night. Just the worn spots today.', 4); else if (ev === 'tv') this.say(talker, 'TV cameras tonight. Make it pretty, boss.', 4); else if (ev === 'pattern') this.say(talker, `Heard the ${this.card.opp.short} like it fancy.`, 4); else if (ev === 'kids') this.say(talker, 'Kids\' Day! Bright lines!', 4); else if (ev === 'scout') this.say(talker, 'Scout tonight. No pressure.', 4); else this.chatter(talker, 'force');
@@ -599,7 +606,7 @@ export class Sim {
 
   toSave() { return { day: this.day, bucks: this.bucks, seed: this.seed, upgrades: this.upgrades, patterns: this.patterns, tutorial: this.tutorial, paid: this.paid, earned: this.earned, doneToday: this.doneToday, light: ['afternoon', 'golden'].includes(this.light) ? this.light : 'morning', record: this.record, season: this.season, banners: this.banners, patternDone: this.patternDone, wet: this.wet, design: packDesign(this.design), designName: this.designName, mowedDesign: this.mowedDesign, designsMowed: this.designsMowed, outfieldBy: this.outfieldBy, hand: this.hand.list.map((h) => [h.ax, h.len, h.q, h.arc ? 1 : 0, h.of ? 1 : 0]),
     clock: Math.round(this.clock), gate: this.gate, watered: this.watered, sprinklers: this.sprinklers, facts: this.facts, morning: this.morning, earlyMin: this.earlyMin, dh: this.dh,
-    asked: this.card.pattern, lastNight: this.lastNight, gus: this.gus, post: this.post, offDays: this.offDays, titles: this.titles, field: this.surface.serialize() }; }
+    asked: this.card.pattern, lastNight: this.lastNight, gus: this.gus, dawn: this.dawn, post: this.post, offDays: this.offDays, titles: this.titles, field: this.surface.serialize() }; }
   fromSave(s) {
     const num = (v, lo, hi, d) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
     this.day = Math.floor(num(s.day, 1, 1e6, 1)); this.bucks = Math.floor(num(s.bucks, 0, 1e9, 0)); this.seed = Math.floor(num(s.seed, 0, 2 ** 31, 1948));
@@ -637,6 +644,7 @@ export class Sim {
     // the last game played (version 4): what it did to the field this morning. Older saves had none: an ordinary night
     const ln = s.lastNight, int = (v, hi) => Math.floor(num(v, 0, hi, 0)); this.lastNight = ln && typeof ln === 'object' && ['runs', 'hits', 'xbh', 'ks', 'margin'].every((k) => Number.isFinite(ln[k])) ? { runs: int(ln.runs, 99), hits: int(ln.hits, 99), xbh: int(ln.xbh, 99), ks: int(ln.ks, 99), margin: int(ln.margin, 99) } : null;
     this.night = nightWear(this.lastNight, this.seed, this.day);
+    this.dawn = s.dawn && typeof s.dawn === 'object' && s.dawn.day === this.day ? s.dawn : null;
     this.surface.deserialize(s.field); this.rng = mulberry(this.seed + this.day * 7919); this._crew(); this.refresh();
   }
 }
