@@ -92,7 +92,7 @@ export const DAY = {
 // What each part of the field counts for in the field score: its job in a game, not its square feet. Grass, dirt and lines
 // split the score 50/30/20; within them the infield grass and the mound count far more than their size.
 export const FIELD = { GRASS: 0.5, DIRT: 0.3, LINES: 0.2, outfield: 0.6, infield: 0.25, foul: 0.15, skin: 0.7, mound: 0.3,
-  DOUBLE: 2, LOW: 0.25 };   // tonight's card can make a part count double, or barely (a quarter)
+  DOUBLE: 2, LOW: 0.1 };   // tonight's card can make a part count double, or barely (a tenth: leaving it is a real choice)
 
 // The night between games: what grows back, what gets scuffed, what fades. Out of 255 (0 is a finished surface).
 export const WEAR = {
