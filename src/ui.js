@@ -116,7 +116,7 @@ export class UI {
       h += this.head('The crew', `${sim.workers.length} on the clock`) + `<div class="rows">${sim.workers.map((w) => `<button class="row" type="button" data-act="worker" data-arg="${w.id}"><span><b>${esc(w.name)}</b><span data-status="${w.id}">${esc(sim.statusOf(w))}</span></span><span class="state">${w.job ? Math.round(sim.jobProgress(w.job) * 100) + '%' : 'Free'}</span></button>`).join('')}</div>`;
     } else if (this.kind === 'tasks') {
       const forW = c && c.worker ? sim.worker(c.worker) : null;
-      h += this.head(forW ? `A job for ${forW.name}` : "Today's work", `Field is at ${Math.round(cond.field * 100)}% · ${clockText(sim.clock)}, gates at ${clockText(sim.gate, true)}`) + (forW ? '' : this.tonightBlock()) + `<p class="plan">${this.planLine()}</p><p class="field-line"><span>Grass <b>${Math.round(cond.grass * 100)}%</b></span><span>Dirt <b>${Math.round(cond.dirt * 100)}%</b></span><span>Lines <b>${Math.round(cond.lines * 100)}%</b></span></p><div class="rows">`;
+      h += this.head(forW ? `A job for ${forW.name}` : "Today's work", `Field is at ${Math.round(cond.field * 100)}% · ${clockText(sim.clock)}, gates at ${clockText(sim.gate, true)}`) + (forW ? '' : this.tonightBlock()) + `<p class="plan">${this.planLine()}</p>${forW ? '' : this.gusLine()}<p class="field-line"><span>Grass <b>${Math.round(cond.grass * 100)}%</b></span><span>Dirt <b>${Math.round(cond.dirt * 100)}%</b></span><span>Lines <b>${Math.round(cond.lines * 100)}%</b></span></p><div class="rows">`;
       const todo = sim.todo(), crewW = forW || sim.freeWorker() || sim.workers[0], takes = (key) => { const rider = JOBS[key].equip === 'rider' && !forW; return ` · ${dur(this.jobMins(key, rider ? 'you' : crewW, todo))}${rider ? ' by hand' : ''}`; };
       for (const key in JOBS) { const def = JOBS[key], job = sim.jobs[key];
         if (def.heat) { if (sim.card.event !== 'heat') continue; const v = sim.watered; h += `<button class="row" type="button" data-act="water"><span><b>${esc(def.label)}</b><span>${pips(v ? 1 : 0)}${v ? 'Watered' : 'Dry in the heat' + (job ? '' : takes(key))}</span></span><span class="state ${v && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : v ? 'Done' : `${gem}${PAY[key]}`}</span></button>`; continue; }
@@ -171,6 +171,7 @@ export class UI {
       case 'reset': c.confirm = true; this.render(); break;
       case 'reset-yes': g.resetProgress(); break;
       case 'gates-yes': this.close(); g.openGates(); break;
+      case 'ask-gus': { const sim = g.sim, a = sim.advice(); this.asked = sim.day; sim.say(sim.worker(a.id), "Here's what I'd do, boss.", 3); this.render(); break; }
     }
   }
 
@@ -181,10 +182,12 @@ export class UI {
     // only a day with half an hour to spare can earn the early-gates bonus, so only then is it mentioned
     if (p.fit === 'fits') return `<b>It all fits.</b> You on the riding mower, the crew on the rest: done by about ${by}. Open early on a ready field for a little extra.`;
     if (p.fit === 'tight') return `<b>It fits, just,</b> with you on the riding mower and nobody kept waiting for a job: done by about ${by}.`;
-    // more work than daylight is most days: the card says what can wait, and the plan says so
-    if (p.leave) { const part = JOBS[p.leave].area; return `<b>Nearly all of it fits.</b> Leave ${PART[part]} for last: ${part === 'lines' ? 'they barely count' : 'it barely counts'} tonight. The rest is done by about ${near5(p.restEnd)}.`; }
-    return `<b>More work than daylight,</b> by about ${dur(-p.spare)} before the ${gates} gates: something waits for tomorrow, as on most days. Leave what counts least for last.`;
+    // more work than daylight is most days: the plan says by how much, and what to leave is the player's call (or Gus's, asked)
+    return `<b>More work than daylight,</b> by about ${dur(-p.spare)} before the ${gates} gates.`;
   }
+  /** Gus's advice: a button until it is asked for, then his words, kept for the day. */
+  gusLine() { const sim = this.game.sim, a = sim.advice(); if (this.asked !== sim.day) return `<button class="enamel enamel--quiet ask" type="button" data-act="ask-gus">Ask ${esc(a.who)}</button>`;
+    return `<p class="gus"><b>${esc(a.who)}:</b> “${esc(a.text)}”</p>`; }
   /** The estimate's verdict, looked at again every couple of seconds at most (it is only for a prompt). */
   fitSoon() { const sim = this.game.sim, c = this.cache; if (!c.fit || Math.abs(sim.time - c.fit.t) > 2) c.fit = { t: sim.time, v: sim.dayPlan().fit }; return c.fit.v; }
   /** Clock minutes a job takes: the crew's time (for one groundskeeper), or yours on the riding mower, just the long grass. */
@@ -302,7 +305,7 @@ export class UI {
     if (sim.mode === 'summary') { const s = sim.summary, row = (r) => `<div><span>${esc(r.label)}</span><b>${gem}${r.v}</b></div>`, ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10 < 4 ? n % 10 : 0] || 'th');
       const table = s.table.map((t, i) => `<div class="${t.us ? 'us' : ''}"><span>${i + 1}</span><span>${esc(t.name)}</span><span>${t.w}–${t.l}</span></div>`).join('');
       const nx = s.next, nextLine = `<div class="nextcard"><small>${s.seasonOver ? `SEASON ${s.season + 1} OPENS` : 'TOMORROW'} · VS ${esc(nx.opp.short.toUpperCase())} · GATES ${clockText(nx.gate, true)}</small><b>${nx.event ? esc(EVENTS[nx.event].name) : 'A plain night'}</b><p>${esc(nx.event ? nx.text : `The ${nx.opp.name} are in town.`)}${HERO[nx.hero] ? ` ${esc(HERO[nx.hero])}` : ''}${weighs(nx)}</p></div>`;
-      sum.innerHTML = `<small>SEASON ${s.season} · GAME ${s.game} OF ${SEASON_GAMES}</small><h2>${s.win ? 'Clovers win' : `${esc(s.opp.short)} win`}</h2><p class="score">Clovers ${s.home}, ${esc(s.opp.short)} ${s.away} · ${s.record.w}–${s.record.l}, ${ord(s.place)} of 6</p>${s.seasonOver ? `<p class="pennant">${s.pennant ? 'Pennant! A banner goes up on the wall.' : `Season over: ${ord(s.place)} place.`}</p><div class="table">${table}</div>` : ''}<div class="ledger">${s.rows.map(row).join('')}<div class="total"><span>Today</span><b>${gem}${s.total}</b></div></div>${nextLine}<div class="actions"><button class="enamel enamel--quiet" id="postcard" type="button">Postcard</button><button class="enamel" id="next-day" type="button">Next morning</button></div>`;
+      sum.innerHTML = `<small>SEASON ${s.season} · GAME ${s.game} OF ${SEASON_GAMES}</small><h2>${s.win ? 'Clovers win' : `${esc(s.opp.short)} win`}</h2><p class="score">Clovers ${s.home}, ${esc(s.opp.short)} ${s.away} · ${s.record.w}–${s.record.l}, ${ord(s.place)} of 6</p>${s.seasonOver ? `<p class="pennant">${s.pennant ? 'Pennant! A banner goes up on the wall.' : `Season over: ${ord(s.place)} place.`}</p><div class="table">${table}</div>` : ''}${(s.story || []).length ? `<div class="story"><small>WHAT YOUR FIELD DID TONIGHT</small>${s.story.map((x) => `<p class="${x.good ? 'ok' : x.good === false ? 'no' : 'held'}">${esc(x.text)}</p>`).join('')}</div>` : ''}<div class="ledger">${s.rows.map(row).join('')}<div class="total"><span>Today</span><b>${gem}${s.total}</b></div></div>${nextLine}<div class="actions"><button class="enamel enamel--quiet" id="postcard" type="button">Postcard</button><button class="enamel" id="next-day" type="button">Next morning</button></div>`;
       sum.hidden = false; requestAnimationFrame(() => { sum.dataset.ready = '1'; });
     } else { sum.hidden = true; delete sum.dataset.ready; }
     this.game.reframe();

@@ -1,8 +1,8 @@
 // The simulation: crew state machines, job scheduling, the day loop, the economy. Fixed timestep, no DOM.
 // Everything visible is derived from this state; the renderer and UI only read it.
 
-import { FEEL, PAY, UPGRADES, PATTERNS, SEASON_GAMES, CHARM, HAND_BONUS, DAY, LIGHT_WORK, LAY, PLAN, REQUESTABLE } from './config.js';
-import { tonight, cardMet, seasonOf, league, nightWear, cardText } from './season.js';
+import { FEEL, PAY, UPGRADES, PATTERNS, SEASON_GAMES, CHARM, HAND_BONUS, DAY, LIGHT_WORK, LAY, PLAN, REQUESTABLE, STARS } from './config.js';
+import { tonight, cardMet, seasonOf, league, nightWear, cardText, clockText } from './season.js';
 import { mulberry } from './rng.js';
 import { emptyDesign, maskOf, countCells, packDesign, unpackDesign } from './design.js';
 import { AREAS, NAV, region, RG, dist, areaAt, FIELDERS } from './geometry.js';
@@ -87,7 +87,9 @@ export class Sim {
   /** The light at this time of day: morning, then afternoon, then golden toward six. Weights add up to one. */
   sunMix() { const m = this.clock, mo = 1 - smooth(9.5 * 60, 12 * 60, m), go = smooth(16 * 60, 17.75 * 60, m); return { morning: mo, afternoon: Math.max(0, 1 - mo - go), golden: go, night: 0 }; }
   /** How much a job pays today: the full rate for a full job, less when the morning left little to do (a touch-up). */
-  jobPay(key) { const area = JOBS[key] && JOBS[key].area, m = this.morning && this.morning[area]; if (m == null || area === 'grass') return PAY[key]; const f = Math.min(1, Math.max(LIGHT_WORK, (0.97 - m) / 0.25)); return Math.round(PAY[key] * f / 5) * 5; }
+  /** A job's pay: the full rate for a part that needed it (a touch-up pays less), times what that part counts for tonight. */
+  jobPay(key) { const area = JOBS[key] && JOBS[key].area, m = this.morning && this.morning[area], w = (this.card.weights || {})[area] || 1; if (m == null || area === 'grass') return PAY[key];
+    const f = Math.min(1, Math.max(LIGHT_WORK, (0.97 - m) / 0.25)); return Math.max(5, Math.round(PAY[key] * f * w / 5) * 5); }
   charm() { let c = 0; for (const k in CHARM) if (this.upgrades[k]) c += CHARM[k]; return c; }
   /** Who the Clovers are playing right now: a doubleheader's first game is an exhibition with another club. */
   opponent() { return this.gameday && this.gameday.part === 1 ? this.card.guest : this.card.opp; }
@@ -96,8 +98,18 @@ export class Sim {
   nextCard() { return tonight(this.seed, this.day + 1, this.requests()); }
   /** The cuts a special request may ask for: a checkerboard too, once the Better Mower can cut one in a day. */
   requests() { return this.upgrades.mower ? [...REQUESTABLE, 'checker'] : REQUESTABLE; }
-  /** How the field looks from the blimp: one to three stars. Three needs a showpiece on a good field (a drawing, a checkerboard or diamonds), or true lines cut by hand on a near-perfect one. */
-  blimpStars() { const c = this.cond || this.refresh(), p = PATTERNS.find((x) => x.id === this.patternDone.outfield), d = (this.mowedDesign && this.mowedDesign.cells >= 20) || !!(p && p.big), h = this.handReport(); if ((d && c.field >= 0.85) || (c.field >= 0.95 && h.share * h.trueness >= 0.6)) return 3; if (c.field >= 0.85 || (d && c.field >= 0.7)) return 2; return 1; }
+  /**
+   * How the field looks from the blimp: one to three stars. Two is a good ordinary night. Three is a night to remember:
+   * a showpiece (true lines cut by hand, a drawing, a checkerboard or diamonds) on a near-perfect field; a drawing gets
+   * there a little sooner. A two-way cut, which keeps the crew on the rider all day, holds two stars on a decent field.
+   */
+  blimpStars() {
+    const c = this.cond || this.refresh(), p = PATTERNS.find((x) => x.id === this.patternDone.outfield), drawn = !!(this.mowedDesign && this.mowedDesign.cells >= 20), big = !!(p && p.big), h = this.handReport();
+    const show = drawn || big || h.share * h.trueness >= 0.6;
+    if ((show && c.field >= STARS.THREE) || (drawn && c.field >= STARS.DRAWING)) return 3;
+    if (c.field >= STARS.TWO || ((drawn || big) && c.field >= STARS.SHOWPIECE)) return 2;
+    return 1;
+  }
   /** The name of what is in the outfield tonight. */
   outfieldLook() { if (this.mowedDesign) return this.mowedDesign.name; const p = this.patternDone.outfield, hand = this.outfieldBy && this.outfieldBy.startsWith('You'); if (p === 'freehand') return 'Hand-cut stripes'; return p ? PATTERNS.find((x) => x.id === p).name + (hand ? ', cut by hand' : '') : (this.cond && this.cond.areas.outfield > 0.9 ? 'Fresh stripes' : 'A shaggy outfield'); }
   /** Today's hand-cut outfield: how much of it is yours, and how true your stripes run (length-weighted). */
@@ -168,6 +180,28 @@ export class Sim {
     // over, but it all fits leaving the part that barely counts tonight: the plan says so, and when the rest would be done
     if (all.fit === 'over' && lowJob) { const rest = this._plan(todo.filter((j) => j !== lowJob)); if (rest.spare >= 0) return { ...all, leave: lowJob.key, restEnd: rest.end }; }
     return all;
+  }
+  /**
+   * Gus's advice for the day, asked for: which jobs to start the crew on and which to leave, in his words. The morning card
+   * only says what counts tonight and whether it fits; the advice is a hint the player chooses to take.
+   */
+  advice() {
+    const p = this.dayPlan(), c = this.card, gus = this.workers.find((w) => w.id === 'gus') || this.workers[0], todo = this.todo(), clock = (m) => clockText(Math.round(m / 5) * 5);
+    const NAME = { 'mow:infield': 'the infield grass', 'mow:foul': 'the foul grass', 'drag:skin': 'the drag', 'rake:mound': 'the mound', 'chalk:lines': 'the chalk', 'mow:outfield': 'the outfield' };
+    const WAIT = { lines: 'Nobody looks at chalk tonight.', mound: "Nobody's watching it tonight.", skin: 'The dirt barely counts tonight.', infield: "Nobody's watching it tonight.", foul: 'Nobody looks at it tonight.' };
+    const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a[0]);
+    let text;
+    if (p.fit === 'done') text = "Nothing left but the gates, boss. Let 'em in.";
+    else if (p.fit === 'fits') text = 'Plenty of daylight today, boss. Get it done and open early: the gate pays a little extra.';
+    else if (p.fit === 'tight') text = "It'll all fit if nobody's left standing around. Keep us busy, boss.";
+    else {
+      const x2 = todo.filter((j) => !j.rider && (c.x2 || []).includes(j.area)).map((j) => NAME[j.key]), mine = todo.some((j) => j.rider && (c.x2 || []).includes(j.area));
+      const low = c.low && todo.find((j) => j.area === c.low), first = x2.length ? `Put us on ${list(x2)} first: that's what counts tonight.` : mine ? "What counts tonight is yours, on the mower. Put us on the rest." : 'Put us on the long jobs first.';
+      const last = low ? ` Leave ${NAME[low.key]} for last. ${WAIT[c.low] || ''}` : ' Leave whatever counts least for last.';
+      const end = p.leave ? ` We'll have the rest done by about ${clock(p.restEnd)}.` : " Even so, something waits for tomorrow.";
+      text = `${first}${last}${end}`.replace(/\s+/g, ' ');
+    }
+    return { who: gus.name, id: gus.id, text };
   }
   _plan(todo) {
     // each groundskeeper: `t` when they are free again, `d` when their last job's work is done

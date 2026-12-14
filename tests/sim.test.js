@@ -66,7 +66,7 @@ test('a full day: gates, game, summary, next morning with new wear, upgrades, sa
   assert.equal(sim.gateCheck().unfinished, false); assert.ok(sim.openGates()); assert.equal(sim.mode, 'gameday');
   until(sim, () => sim.gameday.lights >= 1, 60); assert.equal(sim.light, 'night');
   const t = until(sim, () => sim.mode === 'summary', 120); assert.ok(t < 90, `vignette ${t}s`);
-  assert.ok(sim.summary.total >= 100); assert.equal(sim.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v, 70);
+  assert.ok(sim.summary.total >= 100); assert.equal(sim.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v, PAY.craft, 'a perfect field earns the full craftsmanship pay');
   assert.ok(sim.buy('mower') && sim.buy('crew3')); assert.equal(sim.workers.length, 3); assert.equal(sim.buy('mower'), false);
   assert.ok(sim.nextDay()); assert.equal(sim.day, 2); const c = sim.refresh(); assert.ok(c.field > 0.2 && c.field < 0.5, `a night undoes most of a day: morning field ${c.field}`);
   const saved = JSON.parse(JSON.stringify(sim.toSave())); const s2 = new Surface(null), sim2 = new Sim(s2); sim2.fromSave(saved);
@@ -211,9 +211,10 @@ test('a design is driven in by hand: one pass up and down the lanes lays the dra
   sim.parkDrive(); assert.deepEqual(sim.mowedDesign && { name: sim.mowedDesign.name, by: sim.mowedDesign.by }, { name: 'Heart', by: 'You' }); assert.equal(sim.patternDone.outfield, 'design');
   const m = maskOf(sim.design); let ok = 0, bad = 0; for (let q = 0; q < surface.area.length; q += 37) if (surface.area[q] === AR.outfield.id) { const i = q % 1240, j = (q / 1240) | 0, want = !m(wx(i), wy(j)); light(surface, q) === want ? ok++ : bad++; }
   assert.ok(bad / (ok + bad) < 0.12, `${bad} of ${ok + bad} texels wrong`);
-  // the blimp loves a drawing: three stars on a good field, not only a near-perfect one
-  sim.refresh(); sim.cond = { ...sim.cond, field: 0.88 }; assert.equal(sim.blimpStars(), 3); const drawn = sim.mowedDesign; sim.mowedDesign = null; assert.equal(sim.blimpStars(), 2, 'true lines want a near-perfect field');
-  sim.mowedDesign = drawn; sim.cond = { ...sim.cond, field: 0.8 }; assert.equal(sim.blimpStars(), 2);
+  // the blimp loves a drawing: three stars a little sooner than true lines, two on a decent field, one on a poor one
+  sim.refresh(); sim.cond = { ...sim.cond, field: 0.96 }; assert.equal(sim.blimpStars(), 3); const drawn = sim.mowedDesign; sim.mowedDesign = null; assert.equal(sim.blimpStars(), 2, 'true lines want a near-perfect field');
+  sim.cond = { ...sim.cond, field: 0.98 }; assert.equal(sim.blimpStars(), 3, 'true lines on a near-perfect field');
+  sim.mowedDesign = drawn; sim.cond = { ...sim.cond, field: 0.86 }; assert.equal(sim.blimpStars(), 2); sim.cond = { ...sim.cond, field: 0.8 }; assert.equal(sim.blimpStars(), 1);
 });
 
 test('saves keep the hand-cut field and stripes; a version 1 save loads with nothing lost', () => {
@@ -472,8 +473,9 @@ test('checkerboard and diamonds: the outfield takes them once the Better Mower f
   assert.deepEqual(sim.requests(), REQUESTABLE); assert.ok(!REQUESTABLE.includes('checker'));
   for (const p of ['checker', 'diamonds']) { const { sim: s } = fresh({ clock: true }); s.upgrades.patterns = true; s.upgrades.mower = true; assert.deepEqual(s.patternsLocked('outfield'), []);
     assert.ok(s.assign('gus', 'mow:outfield', p).ok); const t = until(s, () => !s.jobs['mow:outfield'], 260); assert.ok(t < 190 && s.mode === 'day', `${p} took ${t.toFixed(1)} s of a 200 s day`); assert.equal(s.patternDone.outfield, p);
-    // a two-way cut is a showpiece for the blimp, like a drawing: three stars on a good field
-    s.cond = { ...s.refresh(), field: 0.86 }; assert.equal(s.blimpStars(), 3, `${p} at 86%`); s.patternDone.outfield = 'classic'; assert.equal(s.blimpStars(), 2, 'plain stripes at 86%'); }
+    // a two-way cut is a showpiece for the blimp: it holds two stars on a decent field, three on a near-perfect one
+    s.cond = { ...s.refresh(), field: 0.86 }; assert.equal(s.blimpStars(), 2, `${p} at 86%`); s.cond = { ...s.cond, field: 0.98 }; assert.equal(s.blimpStars(), 3);
+    s.patternDone.outfield = 'classic'; s.cond = { ...s.cond, field: 0.86 }; assert.equal(s.blimpStars(), 1, 'plain stripes at 86%'); }
   sim.upgrades.mower = true; assert.ok(sim.requests().includes('checker'), 'a special request may ask for a checkerboard once it fits');
   // a request for one keeps the crew on the rider most of the day, so it pays more than ignoring it costs, and the card says whose job it is
   const day = [...Array(40)].map((_, i) => i + 2).find((d) => tonight(1948, d).event === 'pattern'), big = tonight(1948, day, ['checker']), plain = tonight(1948, day, ['classic']);
@@ -494,4 +496,57 @@ test('drawing day: driving the drawing in pays more than skipping it, and never 
     surface.finishAll(); sim.refresh(); sim.openGates(); sim.gameday.skip(); return { total: sim.summary.total, stars: sim.summary.stars, drawn: sim.summary.designed }; };
   const drawn = play('design'), skipped = play('classic'); assert.ok(drawn.drawn && !skipped.drawn);
   assert.ok(drawn.total > skipped.total && drawn.stars >= skipped.stars, `drawing ${drawn.total} (${drawn.stars}★), skipping ${skipped.total} (${skipped.stars}★)`);
+});
+
+import { PLAY_BOOK, pickPlays, playOf, heldPart } from '../src/plays.js';
+import { PLAYS_NIGHT } from '../src/config.js';
+const spoil = (surface, id) => { for (let q = 0; q < surface.area.length; q++) if (surface.area[q] === id) { surface.rough[q] = 255; surface.scuff[q] = 255; } surface._mark(0, 0, 1239, 1039); };
+
+test('the play book: at least 14 plays, a kept and a left play for every part of the field', () => {
+  assert.ok(PLAY_BOOK.length >= 14);
+  for (const a of ['outfield', 'infield', 'foul', 'skin', 'mound', 'lines']) { assert.ok(PLAY_BOOK.some((p) => p.area === a && p.good), `${a} kept`); assert.ok(PLAY_BOOK.some((p) => p.area === a && p.good === false && p.runs > 0), `${a} left costs a run`); }
+  const all = { outfield: 1, infield: 1, foul: 1, skin: 1, mound: 1, lines: 1 }, rng = mulberry(7);
+  for (let i = 0; i < 40; i++) { const n = pickPlays({ areas: all, x2: ['outfield'], show: { kind: 'hand' } }, rng); assert.ok(n.length >= PLAYS_NIGHT.COUNT[0] && n.length <= PLAYS_NIGHT.COUNT[1]); assert.ok(n.every((id) => playOf(id).good !== false), 'a kept field makes no bad plays'); }
+  // the part left is the play you see first; a middling part makes neither of its plays
+  const left = pickPlays({ areas: { ...all, skin: 0.4, mound: 0.6, lines: 0.9 }, x2: ['skin'], show: { kind: 'crew' } }, mulberry(3));
+  assert.equal(left[0], 'skin-hop'); assert.ok(left.includes('mound-slip')); assert.ok(!left.some((id) => playOf(id).area === 'lines'));
+  assert.equal(pickPlays({ areas: all, x2: [], show: null }, mulberry(1), PLAYS_NIGHT.FIRST_GAME).length, PLAYS_NIGHT.FIRST_GAME);
+});
+
+test('the night reacts to the field: a part left costs a run, gets its play and leads the summary', () => {
+  const night = (leave) => { const { sim, surface } = fresh(); sim.day = 3; sim.card = tonight(sim.seed, 3); surface.finishAll(); if (leave) spoil(surface, AR[leave].id); sim.refresh(); sim.openGates(); const gd = sim.gameday, plays = gd.plays.slice(), story = gd.story.slice(), fin = { ...gd.final }; gd.skip(); return { plays, story, fin, s: sim.summary }; };
+  const kept = night(null), left = night('skin');
+  assert.ok(kept.plays.every((id) => playOf(id).good !== false)); assert.ok(kept.story.every((x) => x.good));
+  assert.equal(left.plays[0], 'skin-hop'); assert.equal(left.story[0].good, false); assert.match(left.story[0].text, /dirt/);
+  assert.ok(left.fin.away >= 1, 'the run is on the board'); assert.deepEqual(left.s.story, left.story); assert.ok(left.s.story.length <= 3 && left.s.story.length >= 2);
+  // the evening is decided up front: watching it to the end gives the same plays and score as skipping it
+  const watch = (() => { const { sim, surface } = fresh(); sim.day = 3; sim.card = tonight(sim.seed, 3); surface.finishAll(); spoil(surface, AR.skin.id); sim.refresh(); sim.openGates(); const gd = sim.gameday; let k = 0; while (sim.mode === 'gameday' && k++ < 60000) sim.step(FEEL.SIM_DT); return { plays: gd.plays, fin: { home: sim.summary.home, away: sim.summary.away }, total: sim.summary.total }; })();
+  assert.deepEqual(watch.plays, left.plays); assert.deepEqual(watch.fin, left.fin); assert.equal(watch.total, left.s.total);
+});
+
+test('a job skipped that held up makes no play, but the summary still names it', () => {
+  const { sim, surface } = fresh(); sim.day = 3; sim.card = tonight(sim.seed, 3); surface.finishAll();
+  let n = 0; for (let q = 0; q < surface.area.length; q++) if (surface.area[q] === AR.skin.id && n++ % 7 === 0) { surface.rough[q] = 255; surface.scuff[q] = 255; }   // about a seventh of the dirt
+  surface._mark(0, 0, 1239, 1039); const skin = sim.refresh() && sim.cond.areas.skin;
+  assert.ok(skin >= PLAYS_NIGHT.BAD && skin < PLAYS_NIGHT.HELD, `dirt at ${skin}`);
+  sim.openGates(); const gd = sim.gameday;
+  assert.ok(gd.plays.every((id) => playOf(id).area !== 'skin'), 'middling dirt makes no play');
+  assert.equal(gd.story[0].good, null); assert.equal(gd.story[0].area, 'skin'); assert.match(gd.story[0].text, /drag/);
+  assert.equal(heldPart({ outfield: 1, infield: 0.85, foul: 0.92, skin: 0.6, mound: 1, lines: 0.88 }), 'infield', 'the worst part that held, not one that failed or was just cut');
+});
+
+test('Gus gives advice only when asked: which jobs first and which to leave, in his words', () => {
+  const { sim } = toDay(7, { clock: true }); const a = sim.advice(); assert.equal(sim.card.event, 'inspector'); assert.equal(a.who, 'Gus');
+  assert.match(a.text, /the mound and the chalk first/); assert.match(a.text, /Leave the foul grass for last/);
+  sim.surface.finishAll(); sim.refresh(); sim._todo = null; assert.match(sim.advice().text, /Nothing left but the gates/);
+});
+
+test('what a decision is worth: a job pays what its part counts for tonight, and craftsmanship pays for the field', () => {
+  const { sim } = toDay(7, { clock: true }); assert.equal(sim.card.event, 'inspector');   // the mound and the lines count double, the foul grass barely
+  const base = (key) => { const w = sim.card.weights; sim.card.weights = {}; const v = sim.jobPay(key); sim.card.weights = w; return v; };
+  assert.equal(sim.jobPay('chalk:lines'), Math.max(5, Math.round(base('chalk:lines') * FIELD.DOUBLE / 5) * 5)); assert.ok(sim.jobPay('rake:mound') > base('rake:mound'));
+  assert.equal(sim.jobPay('mow:foul'), 5, 'the part that barely counts pays a token'); assert.equal(sim.jobPay('drag:skin'), base('drag:skin'));
+  // craftsmanship: nothing at PAY.craftFrom, the full rate on a perfect field, so four points of field are worth a job
+  const craft = (f) => { const { sim: s, surface } = fresh(); surface.finishAll(); s.refresh(); s.openGates(); const gd = s.gameday; gd.field = f; gd.skip(); return s.summary.rows.find((r) => r.label.startsWith('Craftsmanship')).v; };
+  assert.equal(craft(PAY.craftFrom), 0); assert.equal(craft(1), PAY.craft); assert.ok(craft(0.94) - craft(0.9) >= 10, `${craft(0.94)} vs ${craft(0.9)}`);
 });

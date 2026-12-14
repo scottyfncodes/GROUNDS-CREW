@@ -85,7 +85,7 @@ export function cardText(opp, event, pattern, guest) {
     case 'heat': return 'Heat wave. Water the grass before the gates, or it browns by first pitch.';
     case 'tv': return 'On TV tonight. The cameras only see the outfield: they want rolled, hand-cut stripes.';
     case 'slow': return `The ${opp.short} want a slow infield. Leave the infield grass long tonight.`;
-    case 'double': return `Doubleheader: an exhibition with the ${guest.short} at 1, then the ${opp.short} at 4:30. Barely any time between. Keep the field at 90%.`;
+    case 'double': return `Doubleheader: an exhibition with the ${guest.short} at ${clockText(EVENTS.double.gate, true)}, then the ${opp.short} at ${clockText(EVENTS.double.gate + DAY.FIRST_GAME + DAY.BETWEEN, true)}, with two hours between to touch it up. Keep the field at 90%.`;
     case 'photo': return 'Team photo in the outfield at 2 PM. Have it cut by then.';
     case 'inspector': return 'The league inspector is in tonight. Every part of the field at 90% or better.';
     case 'band': return 'A marching band plays before the game, on the foul grass. Cut it, and chalk the lines.';
