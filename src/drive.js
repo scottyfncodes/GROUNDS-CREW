@@ -20,31 +20,36 @@ const axisDiff = (a, b) => { const d = Math.abs(axisAngle(a) - axisAngle(b)); re
 export const GUIDE_AXES = { classic: PATTERN_DIRS.classic, diagonal: PATTERN_DIRS.diagonal, checker: PATTERN_DIRS.checker, diamonds: PATTERN_DIRS.diamonds, design: [[0, 1]] };
 const OUTFIELD = AREAS.outfield.id, FOUL = AREAS.foul.id, DARK = darkOf([0, 1]), LIGHT = lightOf([0, 1]);
 const CROSSING = { checker: true, diamonds: true };
+/** A two-way pattern split between the two mowers: you drive the first direction (the guide it leaves), the crew the second. */
+export const SPLIT_GUIDE = { checker: 'classic', diamonds: 'diagonal' };
 
 /** Square feet of outfield grass, for turning stripe lengths into coverage. */
 let outfieldFt2 = 0;
 const areaFt2 = (surface) => { if (!outfieldFt2) { let n = 0; for (let q = 0; q < surface.area.length; q++) if (surface.area[q] === OUTFIELD) n++; outfieldFt2 = n / 4; } return outfieldFt2; };
 
 export class Drive {
-  constructor(sim, guide) {
-    this.sim = sim; this.guide = guide || null; this.phase = 'out'; this.serialN = 0;
+  constructor(sim, guide, slot = 'rider') {
+    // `slot`: which mower you took. The green pro is quicker under you (DRIVE_PRO); the old red one runs as it always did
+    this.sim = sim; this.guide = guide || null; this.phase = 'out'; this.serialN = 0; this.slot = slot; this.pro = slot === 'rider' && !!sim.upgrades.mower;
     const [x, y] = NAV.gateOut, h = Math.atan2(NAV.gateIn[1] - y, NAV.gateIn[0] - x);
     this.x = x; this.y = y; this.h = h; this.v = 22; this.w = 0; this.input = null; this.path = [NAV.gateIn, [-138, 152]]; this.pi = 0;
     this.blades = false; this.load = 0; this.cutRate = 0; this.run = null; this.stopT = 0; this.offT = 0; this.bumpT = 0; this.showGuide = true;
     this.mask = guide === 'design' ? maskOf(sim.design.slice()) : null; this.designName = sim.designName; this.designCells = 0;
-    this.boss = { id: 'boss', name: 'You', x, y, px: x, py: y, heading: [Math.cos(h), Math.sin(h)], face: 1, step: 0, moving: true, equip: 'rider', state: 'DRIVING', cheer: 0, hop: 0, say: null, pose: 'ride', pace: 1, working: false };
+    this.boss = { id: 'boss', name: 'You', x, y, px: x, py: y, heading: [Math.cos(h), Math.sin(h)], face: 1, step: 0, moving: true, equip: slot, state: 'DRIVING', cheer: 0, hop: 0, say: null, pose: 'ride', pace: 1, working: false };
   }
 
   get stage() { return this.guide !== 'design' ? null : (this.sim.cond ? this.sim.cond.areas.outfield : 0) >= 0.97 ? 'trace' : 'base'; }
   get driving() { return this.phase === 'drive'; }
   /** Where the finger is, in ground feet, or null when it is lifted. */
   steer(p) { this.input = p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null; }
-  park() { if (this.phase === 'home') return; this._endRun(); this.phase = 'home'; this.input = null; const inField = region(this.x, this.y) !== RG.OUT; this.path = (inField ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park.rider]); this.pi = 0; }
+  park() { if (this.phase === 'home') return; this._endRun(); this.phase = 'home'; this.input = null; const inField = region(this.x, this.y) !== RG.OUT; this.path = (inField ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park[this.slot] || NAV.park.rider]); this.pi = 0; }
 
+  /** The lanes you follow: the guide's, or on a two-way cut split with the crew, just your direction of it. */
+  get lanes() { const sp = this.sim.split; return sp && sp.pattern === this.guide && SPLIT_GUIDE[this.guide] ? SPLIT_GUIDE[this.guide] : this.guide; }
   /** Axes the assist may nudge toward here, or null. Fan arcs follow the circle around home plate. */
   axes() {
     if (!this.guide || !this.showGuide) return null; if (this.guide === 'arcs') { const r = Math.hypot(this.x, this.y) || 1; return [[this.y / r, -this.x / r]]; }
-    return GUIDE_AXES[this.guide] || null;
+    return GUIDE_AXES[this.lanes] || null;
   }
 
   step(dt) {
@@ -66,7 +71,7 @@ export class Drive {
     const raw = e; if (Math.abs(e) < FEEL.DRIVE_STEADY) e = 0;                                        // steady hands
     // into a turn it eases off only to the speed the tightest turn allows, so a U-turn at the wall is one smooth swing, not a stop
     // the Better Mower is quicker in a straight line
-    const pro = sim.upgrades.mower ? FEEL.DRIVE_PRO : 1, vmax = FEEL.DRIVE_MAX * pro;
+    const pro = this.pro ? FEEL.DRIVE_PRO : 1, vmax = FEEL.DRIVE_MAX * pro;
     const floor = (FEEL.DRIVE_YAW_MAX * FEEL.DRIVE_TURN_R) / vmax, ae = Math.abs(raw), corner = ae <= FEEL.DRIVE_EASE ? 1 : Math.max(floor, 1 - (1 - floor) * (ae - FEEL.DRIVE_EASE) / (Math.PI / 2 - FEEL.DRIVE_EASE)), vt = vmax * thr * corner;
     const acc = vt > this.v ? FEEL.DRIVE_ACCEL * pro : (thr > 0 ? FEEL.DRIVE_BRAKE : FEEL.DRIVE_COAST) * pro; this.v += clamp(vt - this.v, -acc * dt, acc * dt);
     const wmax = Math.min(FEEL.DRIVE_YAW_MAX, Math.max(Math.abs(this.v) / FEEL.DRIVE_TURN_R, this.pinned > 0 ? 1.3 : 0)); let wd = clamp(e * FEEL.DRIVE_STEER, -wmax, wmax);
@@ -204,6 +209,11 @@ export function judgeStripe(pts, guide, prev) {
 export function handAxis(list) {
   let sx = 0, sy = 0; for (const s of list) if (s.of && !s.arc) { sx += Math.cos(2 * s.ax) * s.len; sy += Math.sin(2 * s.ax) * s.len; }
   return sx || sy ? axisAngle(Math.atan2(sy, sx) / 2) : null;
+}
+
+/** How much of the outfield your stripes along `dir` cover (0..1, by stripe length times the deck). */
+export function handCover(list, surface, dir) {
+  const a = Math.atan2(dir[1], dir[0]); return list.reduce((n, s) => n + (s.of && !s.arc && axisDiff(s.ax, a) < 0.12 ? s.len * FEEL.RIDER_WIDTH : 0), 0) / areaFt2(surface);
 }
 
 /** Which pattern the hand-cut stripes add up to: each of a pattern's axes needs stripes covering most of the outfield. */

@@ -62,7 +62,7 @@ test('rake and chalk complete; cancel is safe', () => {
 });
 
 test('a full day: gates, game, summary, next morning with new wear, upgrades, save', () => {
-  const { sim, surface } = fresh(); surface.finishAll(); sim.bucks = 1000;
+  const { sim, surface } = fresh(); surface.finishAll(); sim.bucks = 2000;
   assert.equal(sim.gateCheck().unfinished, false); assert.ok(sim.openGates()); assert.equal(sim.mode, 'gameday');
   until(sim, () => sim.gameday.lights >= 1, 60); assert.equal(sim.light, 'night');
   const t = until(sim, () => sim.mode === 'summary', 120); assert.ok(t < 90, `vignette ${t}s`);
@@ -101,7 +101,11 @@ test('a better field wins more often, and a season ends in the standings', () =>
   assert.ok(goodWins > badWins + 4, `good ${goodWins} vs worn ${badWins}`);
   const { sim, surface } = fresh(); for (let g = 1; g <= SEASON_GAMES; g++) { sim.gate = Infinity; surface.finishAll(); playOut(sim); if (g < SEASON_GAMES) sim.nextDay(); }
   assert.equal(sim.summary.seasonOver, true); assert.equal(sim.summary.record.w + sim.summary.record.l, SEASON_GAMES); assert.ok(sim.summary.place >= 1 && sim.summary.place <= 6);
-  assert.equal(sim.banners.length, sim.summary.pennant ? 1 : 0); sim.nextDay(); assert.deepEqual(sim.season, { w: 0, l: 0 }); assert.equal(sim.card.season, 2);
+  assert.equal(sim.banners.length, sim.summary.pennant ? 1 : 0);
+  // a top-two finish plays a home series first; then the new season starts at game one with a clean record
+  if (sim.summary.place <= 2) { assert.ok(sim.summary.post); while (sim.post && !sim.post.over) { sim.nextDay(); assert.equal(sim.card.event, 'playoff'); assert.equal(sim.card.season, 1); surface.finishAll(); playOut(sim); } }
+  else assert.equal(sim.summary.post, null);
+  sim.nextDay(); assert.deepEqual(sim.season, { w: 0, l: 0 }); assert.equal(sim.card.season, 2); assert.equal(sim.card.game, 1);
 });
 
 import { stamp, maskOf, countCells, packDesign, unpackDesign, PAINTABLE } from '../src/design.js';
@@ -369,7 +373,7 @@ test('a doubleheader: an early game, a short break with fresh wear, then game tw
   assert.equal(sim.gate, 780); sim.openGates(); sim.gameday.skip(); assert.equal(sim.mode, 'day', 'back to work between games'); assert.ok(sim.dh); assert.equal(sim.gate - sim.clock, DAY.BETWEEN); sim.refresh();
   assert.ok(sim.cond.areas.skin < 0.9 && sim.cond.areas.outfield < 0.99, 'the first game left its marks'); const bucks = sim.bucks;
   sim.assign('gus', 'rake:mound'); sim.assign('frankie', 'drag:skin'); until(sim, () => sim.mode !== 'day', 60); assert.equal(sim.mode, 'gameday', 'game two opens on time'); sim.gameday.skip();
-  const rows = sim.summary.rows.map((r) => r.label); assert.ok(rows.includes('Gate, game two')); assert.ok(rows.some((l) => /exhibition|game one/i.test(l)), rows.join(' / ')); assert.ok(sim.bucks > bucks);
+  const rows = sim.summary.rows.map((r) => r.label); assert.ok(rows.some((l) => l.startsWith('Gate, game two'))); assert.ok(rows.some((l) => /exhibition|game one/i.test(l)), rows.join(' / ')); assert.ok(sim.bucks > bucks);
 });
 
 test('version 3 saves keep the clock; a version 2 save becomes a morning or an afternoon', () => {
@@ -436,7 +440,7 @@ import { NIGHT, REQUESTABLE } from '../src/config.js';
 
 test('every card weighs the field: one or two parts count double tonight, one barely counts, and the field score follows', () => {
   const parts = ['outfield', 'infield', 'foul', 'skin', 'mound', 'lines'];
-  for (const [id, ev] of Object.entries(EVENTS)) { assert.ok(ev.x2.length >= 1 && ev.x2.length <= 2 && ev.x2.every((k) => parts.includes(k)), `${id} doubles ${ev.x2}`); assert.ok(parts.includes(ev.low) && !ev.x2.includes(ev.low), `${id} barely counts ${ev.low}`); }
+  for (const [id, ev] of Object.entries(EVENTS)) { if (id === 'playoff') { assert.deepEqual(ev.x2, ['outfield', 'skin']); assert.equal(ev.low, null, 'in the postseason everything counts'); continue; } assert.ok(ev.x2.length >= 1 && ev.x2.length <= 2 && ev.x2.every((k) => parts.includes(k)), `${id} doubles ${ev.x2}`); assert.ok(parts.includes(ev.low) && !ev.x2.includes(ev.low), `${id} barely counts ${ev.low}`); }
   // TV cares about the outfield, the inspector about the mound and the lines, Kids' Day about the chalk, rain about the infield dirt
   assert.deepEqual([EVENTS.tv.x2, EVENTS.inspector.x2, EVENTS.kids.x2, EVENTS.rain.x2], [['outfield'], ['mound', 'lines'], ['lines'], ['skin']]);
   const day = (ev) => [...Array(12)].map((_, i) => i + 1).find((d) => tonight(1948, d).event === ev), c = tonight(1948, day('tv')); assert.deepEqual(c.weights, { outfield: FIELD.DOUBLE, skin: FIELD.LOW });
@@ -462,8 +466,8 @@ test('last night\'s game wears this morning: runners tear the dirt, strikeouts d
 
 test('a version 4 save keeps last night\'s game; a version 3 save starts from an ordinary night', () => {
   const { sim } = fresh(); sim.lastNight = { runs: 9, hits: 12, xbh: 3, ks: 7, margin: 4 }; const doc = JSON.parse(JSON.stringify({ v: SAVE_VERSION, at: 1, game: sim.toSave() }));
-  assert.equal(SAVE_VERSION, 4); const s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game); assert.deepEqual(s2.lastNight, sim.lastNight);
-  const v3 = JSON.parse(JSON.stringify(doc)); v3.v = 3; delete v3.game.lastNight; const m = migrate(v3); assert.equal(m.v, 4); assert.equal(m.game.lastNight, null); const s3 = new Sim(new Surface(null)); s3.fromSave(m.game); assert.equal(s3.lastNight, null); assert.equal(s3.night.skin, 1);
+  assert.equal(SAVE_VERSION, 5); const s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game); assert.deepEqual(s2.lastNight, sim.lastNight);
+  const v3 = JSON.parse(JSON.stringify(doc)); v3.v = 3; delete v3.game.lastNight; const m = migrate(v3); assert.equal(m.v, 5); assert.equal(m.game.lastNight, null); const s3 = new Sim(new Surface(null)); s3.fromSave(m.game); assert.equal(s3.lastNight, null); assert.equal(s3.night.skin, 1);
   const bad = JSON.parse(JSON.stringify(doc)); bad.game.lastNight = { runs: 'lots' }; const s4 = new Sim(new Surface(null)); s4.fromSave(migrate(bad).game); assert.equal(s4.lastNight, null);
 });
 
@@ -480,7 +484,7 @@ test('checkerboard and diamonds: the outfield takes them once the Better Mower f
   sim.upgrades.mower = true; assert.ok(sim.requests().includes('checker'), 'a special request may ask for a checkerboard once it fits');
   // a request for one keeps the crew on the rider most of the day, so it pays more than ignoring it costs, and the card says whose job it is
   const day = [...Array(40)].map((_, i) => i + 2).find((d) => tonight(1948, d).event === 'pattern'), big = tonight(1948, day, ['checker']), plain = tonight(1948, day, ['classic']);
-  assert.equal(big.pattern, 'checker'); assert.equal(big.bonus, EVENTS.pattern.bigBonus); assert.equal(big.hero, 'crew');
+  assert.equal(big.pattern, 'checker'); assert.equal(big.bonus, EVENTS.pattern.bigBonus); assert.equal(big.hero, 'split');
   assert.equal(plain.bonus, EVENTS.pattern.bonus); assert.equal(plain.hero, 'full'); assert.ok(EVENTS.pattern.bigBonus > EVENTS.pattern.bonus);
 });
 
@@ -592,4 +596,91 @@ test('the broadcast and the summary say how true your stripes ran', () => {
   const { sim, surface } = fresh(); sim.startDrive('classic'); handCutOutfield(sim, surface); sim.parkDrive(); surface.finishAll(); sim.refresh(); sim.openGates();
   const gd = sim.gameday; assert.equal(gd.stripes, 'true'); assert.match(gd.remark, /Ruler-straight/); assert.ok(gd.story.some((x) => x.area === 'stripes' && x.good === true && /% true/.test(x.text)));
   const crew = fresh(); crew.surface.finishAll(); crew.sim.refresh(); crew.sim.openGates(); assert.equal(crew.sim.gameday.stripes, null); assert.equal(crew.sim.gameday.remark, '');
+});
+
+// ---- Phase 4: the long arc ------------------------------------------------------------------------------
+import { mowRoute } from '../src/routes.js';
+import { teamsOf, rivalOf, strength, seasonBonus, playoffCard } from '../src/season.js';
+import { UPGRADES, TIERS, SKILL, NEWCOMERS, LEAGUE } from '../src/config.js';
+import { encodeCode, decodeCode } from '../src/save.js';
+/** Steer the mower you are on along a list of points, the way a thumb would. */
+function steerAlong(sim, pts, secs = 400) { const d = sim.drive; let k = 0, t = 0, stuck = 0;
+  while (k < pts.length && t < secs && sim.drive === d) { const p = pts[k], q = pts[k - 1] || [d.x, d.y], L = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, ux = (p[0] - q[0]) / L, uy = (p[1] - q[1]) / L, along = (d.x - q[0]) * ux + (d.y - q[1]) * uy;
+    stuck = d.pinned > 0 ? stuck + FEEL.SIM_DT : 0; if (Math.hypot(p[0] - d.x, p[1] - d.y) < 6 || along > L - 2 || stuck > 1.5) { k++; stuck = 0; continue; }
+    const a = Math.min(L + 30, along + 40); d.steer([q[0] + ux * a, q[1] + uy * a]); sim.step(FEEL.SIM_DT); t += FEEL.SIM_DT; }
+  if (sim.drive === d) d.steer(null); }
+/** Everything but the outfield made ready, the same way in every run, so two runs differ only in how the outfield was cut. */
+const readyTheRest = (sim) => { for (const k of ['infield', 'foul']) sim.surface.finishSweep({ type: 'mow', areaId: AREAS[k].id }, 1); for (const k of ['skin', 'mound']) sim.surface.finishSweep({ type: 'drag', areaId: AREAS[k].id }, 1); sim.surface.finishSweep({ type: 'chalk' }, 1); sim.refresh(); };
+const night = (sim) => { if (sim.mode === 'day') sim.openGates(); sim.gameday.skip(); return sim.summary; };
+
+test('the second mower: a big request split between you and the crew fits a 200 s day, and pays more than the crew cutting it alone, with no fewer stars', () => {
+  const day = [...Array(40)].map((_, i) => i + 2).find((d) => tonight(1948, d).event === 'pattern');
+  for (const pattern of ['checker', 'diamonds']) {
+    const setup = () => { const { sim } = fresh({ clock: true }); Object.assign(sim.upgrades, { mower: true, patterns: true }); sim.card = { ...tonight(1948, day, [pattern]), gate: sim.gate }; sim.refresh(); return sim; };
+    // split: you take the green mower down the first direction, Gus the old red one across
+    const a = setup(); assert.ok(a.startDrive(pattern).ok); const job = a.assign('gus', 'mow:outfield', pattern); assert.ok(job.ok); assert.equal(job.job.equip, 'rider2', 'Gus takes the red mower'); assert.ok(a.split, 'the cut is split');
+    assert.equal(a.drive.lanes, { checker: 'classic', diamonds: 'diagonal' }[pattern], 'you are shown only your direction');
+    until(a, () => a.drive.phase === 'drive', 30); steerAlong(a, mowRoute('outfield', pattern, FEEL.RIDER_WIDTH, [a.drive.x, a.drive.y], null, null, 1).segs.flatMap((s) => [s.a, s.b])); a.parkDrive(false);
+    until(a, () => (a.split.done && !a.drive) || a.mode !== 'day', 300); assert.ok(a.split.done && a.mode === 'day', `${pattern}: both directions done, mower parked, before the gates`); assert.ok(a.time < 200, `${pattern}: done in ${a.time.toFixed(0)} s of a 200 s day`);
+    assert.equal(a.patternDone.outfield, pattern); readyTheRest(a); const sa = night(a);
+    // the crew alone: Gus cuts both directions on his own
+    const b = setup(); assert.ok(b.assign('gus', 'mow:outfield', pattern).ok); assert.ok(!b.split); until(b, () => !b.jobs['mow:outfield'] || b.mode !== 'day', 300); readyTheRest(b); const sb = night(b);
+    assert.ok(sa.total > sb.total, `${pattern}: split ${sa.total} vs crew alone ${sb.total}`); assert.ok(sa.stars >= sb.stars, `${pattern}: stars ${sa.stars} vs ${sb.stars}`);
+    assert.ok(sa.rows.some((r) => /Special request/.test(r.label) && r.v >= EVENTS.pattern.bigBonus), 'the request pays its big bonus');
+  }
+  // the plan counts the second mower: you and the crew on mowers at once
+  const s = fresh({ clock: true }).sim; s.upgrades.mower = true; assert.ok(s.startDrive('classic').ok); assert.equal(s.riderSlot(), 'rider2'); assert.ok(!s.blocked('mow:foul', 'gus'), 'a groundskeeper can take the red mower while you drive');
+});
+
+test('the park grows: bleachers, a scoreboard and an upper deck fill more seats and pay a bigger gate, each after the last', () => {
+  const { sim } = fresh(); const g0 = sim.gatePay(), f0 = sim.fans(); assert.equal(f0, TIERS.base);
+  const byId = (id) => UPGRADES.find((u) => u.id === id); assert.ok(!sim.canBuy(byId('scoreboard')), 'the scoreboard waits for the bleachers'); assert.ok(!sim.canBuy(byId('upperdeck')));
+  sim.bucks = 1e5; let fans = f0, gate = g0; for (const id of ['bleachers', 'scoreboard', 'upperdeck']) { assert.ok(sim.buy(id), id); assert.ok(sim.fans() > fans && sim.gatePay() > gate, id); fans = sim.fans(); gate = sim.gatePay(); }
+  assert.equal(sim.fans(), TIERS.base + TIERS.bleachers.fans + TIERS.scoreboard.fans + TIERS.upperdeck.fans);
+  // the ladder: every rung costs something, and one costs more than the one before it in its line
+  const total = UPGRADES.reduce((n, u) => n + u.cost, 0); assert.ok(total > 12000, `three seasons of saving: ${total}`); for (const u of UPGRADES) if (u.needs) assert.ok(UPGRADES.find((x) => x.id === u.needs), u.id);
+});
+
+test('crew skills: each groundskeeper is quicker at a specialty, training and mastery make them quicker still, and the story grows with them', () => {
+  const { sim } = fresh(); sim.bucks = 1e5; const byId = (id) => UPGRADES.find((u) => u.id === id);
+  assert.equal(sim.skill('gus', 'rider'), 1 + SKILL.BASE); assert.equal(sim.skill('gus', 'mat'), 1, 'not his specialty'); assert.equal(sim.skill('frankie', 'mat'), 1 + SKILL.BASE);
+  const t0 = sim.jobSecs('mow:infield', sim.workers.find((w) => w.id === 'gus')).done, s0 = sim.story('gus').length;
+  assert.ok(!sim.canBuy(byId('master-gus')), 'mastery after training'); assert.ok(sim.buy('train-gus')); assert.ok(sim.buy('master-gus')); assert.equal(sim.level('gus'), 2);
+  assert.equal(sim.skill('gus', 'rider'), 1 + SKILL.BASE + 2 * SKILL.STEP); assert.ok(sim.jobSecs('mow:infield', sim.workers.find((w) => w.id === 'gus')).done < t0 * 0.85, 'Gus mows quicker');
+  assert.ok(sim.story('gus').length > s0, 'more of his story'); assert.ok(!sim.canBuy(byId('train-pearl')), 'Pearl is not on the crew yet'); assert.ok(sim.buy('crew3')); assert.ok(sim.canBuy(byId('train-pearl')));
+});
+
+test('the tools: the tarp keeps a rain day dry, the sprinklers water a heat wave, the line machine chalks twice as fast', () => {
+  const dayOf = (sim, ev) => [...Array(60)].map((_, i) => i + 2).find((d) => sim._cardFor(d).event === ev);
+  const morning = (tools, ev) => { const { sim } = fresh(); Object.assign(sim.upgrades, tools); const d = dayOf(sim, ev); sim.surface.finishAll(); sim.day = d - 1; sim.mode = 'summary'; assert.ok(sim.nextDay()); assert.equal(sim.card.event, ev); return sim; };
+  const wet = morning({}, 'rain'), dry = morning({ tarp: true }, 'rain'); assert.ok(wet.wet > 0 && dry.wet === 0); assert.ok(dry.cond.areas.skin > wet.cond.areas.skin + 0.05, `skin ${dry.cond.areas.skin} vs ${wet.cond.areas.skin}`);
+  const hot = morning({}, 'heat'), cool = morning({ sprinklers: true }, 'heat'); assert.equal(hot.watered, 0); assert.equal(cool.watered, 1);
+  const { sim } = fresh(), w = sim.workers[0], c0 = sim.jobSecs('chalk:lines', w).done; sim.upgrades.liner = true; const c1 = sim.jobSecs('chalk:lines', w).done; assert.ok(c1 < c0 * 0.75, `chalk ${c0.toFixed(0)} → ${c1.toFixed(0)} s`);
+});
+
+test('seasons get tougher: newcomers join, the rival changes, the league is stronger, and requests pay more', () => {
+  const ids = (n) => teamsOf(n).map((t) => t.id); assert.ok(!ids(1).some((id) => NEWCOMERS.some((c) => c.id === id)));
+  for (const c of NEWCOMERS) { assert.ok(ids(c.joins).includes(c.id), `${c.id} joins in season ${c.joins}`); assert.ok(!ids(c.joins).includes(c.replaces)); }
+  assert.notEqual(rivalOf(1).id, rivalOf(2).id); assert.ok(strength(3, 0, false) > strength(1, 0, false)); assert.ok(strength(2, 0, true) >= strength(2, 4, false) + LEAGUE.RIVAL - 1e-9);
+  assert.ok(seasonBonus(40, 3) > seasonBonus(40, 2) && seasonBonus(40, 2) > seasonBonus(40, 1)); assert.equal(seasonBonus(40, 9), seasonBonus(40, 1) * 1.5);
+  const evs = (n) => [...Array(12)].map((_, i) => tonight(1948, (n - 1) * 12 + i + 1).event); assert.ok(!evs(1).some((e) => ['derby', 'oldtimers', 'allstar'].includes(e)));
+  assert.ok(evs(2).some((e) => e === 'derby' || e === 'oldtimers'), 'season two brings new cards'); assert.ok(evs(3).includes('allstar'), 'season three brings the All-Star night');
+  const p = playoffCard(1, 2, rivalOf(1)); assert.equal(p.event, 'playoff'); assert.equal(p.post, 2);
+});
+
+test('version 5 saves keep Gus\'s answer for the day, the postseason and the titles; a version 4 save starts with none', () => {
+  const { sim } = fresh(); sim.day = 14; const a = sim.askGus(); sim.post = { season: 1, g: 1, w: 1, l: 0, opp: { id: 'foxes' }, over: false }; sim.offDays = 1; sim.titles = [1];
+  const doc = JSON.parse(JSON.stringify({ v: SAVE_VERSION, at: 1, game: sim.toSave() })), s2 = new Sim(new Surface(null)); s2.fromSave(migrate(doc).game);
+  assert.deepEqual(s2.gus, { day: sim.day, text: a.text }); assert.equal(s2.post.w, 1); assert.equal(s2.offDays, 1); assert.deepEqual(s2.titles, [1]);
+  const old = JSON.parse(JSON.stringify(doc)); old.game.gus.day = sim.day - 1; const s3 = new Sim(new Surface(null)); s3.fromSave(migrate(old).game); assert.equal(s3.gus, null, 'yesterday\'s answer is not today\'s');
+  const v4 = JSON.parse(JSON.stringify(doc)); v4.v = 4; for (const k of ['gus', 'post', 'offDays', 'titles', 'dawn']) delete v4.game[k]; const m = migrate(v4); assert.equal(m.v, 5);
+  const s4 = new Sim(new Surface(null)); s4.fromSave(m.game); assert.equal(s4.gus, null); assert.equal(s4.post, null); assert.equal(s4.offDays, 0); assert.deepEqual(s4.titles, []);
+  const bad = JSON.parse(JSON.stringify(doc)); bad.game.post = { season: 1, opp: { id: 'nobody' } }; bad.game.titles = 'many'; const s5 = new Sim(new Surface(null)); s5.fromSave(migrate(bad).game); assert.equal(s5.post, null); assert.deepEqual(s5.titles, []);
+});
+
+test('a save code carries this morning\'s park to another device, and anything else is turned away', async () => {
+  const { sim } = fresh(); sim.bucks = 777; sim.upgrades.bunting = true; sim.day = 5; sim.dawn = sim.snapshot(); sim.bucks = 900;
+  const code = await encodeCode(sim.codeState()); assert.match(code, /^GC5\.[zp][A-Za-z0-9_-]+$/); assert.ok(code.length < 4000, `${code.length} characters`);
+  const d = await decodeCode(` ${code.slice(0, 40)}\n${code.slice(40)} `); assert.equal(d.v, 5); assert.equal(d.park.day, 5); assert.equal(d.park.bucks, 777, 'the morning\'s purse, not this afternoon\'s'); assert.equal(d.park.upgrades.bunting, true);
+  for (const bad of ['', 'hello', 'GC4.zAAAAAAAAAA', 'GC9.pAAAAAAAAAA', 'GC5.p' + btoa('{"day":"x"}'), code.slice(0, -6) + '!!!!!!']) assert.equal(await decodeCode(bad), null, bad);
 });

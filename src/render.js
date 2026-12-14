@@ -8,7 +8,7 @@ import { hash2, wx, wy, toneOf } from './surface.js';
 import { patternLay, SPRINKLERS } from './routes.js';
 import { maskOf, cellAt, PAINTABLE } from './design.js';
 import { GUIDE_AXES } from './drive.js';
-import { ST } from './sim.js';
+import { ST, isRider } from './sim.js';
 import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawHose, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
 
 const K = 0.8;                                          // ground foreshortening of the oblique view
@@ -17,6 +17,7 @@ const SHADOW = { morning: [-0.75, 0.42, 0.2], afternoon: [0.16, 0.26, 0.26], gol
 const FAN_COLORS = [PAL.vintageCream, PAL.brickRed, PAL.fadedNavy, PAL.sunFadedOrange, PAL.skyBlue, PAL.brassYellow, '#ffffff', PAL.tree];
 const TOWERS = [[-258, 262], [258, 262], linePt(-1, 58, 128), linePt(1, 58, 128)];
 const BOARD = { x: -62, w: 124, y: 440, z: 26, h: 48 };
+const BIG_BOARD = { x: -84, w: 168, y: 440, z: 26, h: 72 };   // the video scoreboard: wider, with a screen over the score
 
 export class Renderer {
   constructor(canvas, sim, surface) {
@@ -79,7 +80,7 @@ export class Renderer {
   /** Where the steering stick sits on screen: a thumb's width below the mower, kept clear of the bottom bar. */
   stickCentre() { const m = this._mower || [this.sim.drive ? this.sim.drive.x : 0, this.sim.drive ? this.sim.drive.y : 0], x = this.sx(m[0]), y = this.sy(m[1]);
     return [clamp(x, FEEL.STICK_PX + 8, this.vw - FEEL.STICK_PX - 8), Math.min(y + FEEL.STICK_BELOW, this.vh - this.insets.bottom - FEEL.STICK_PX * 0.6)]; }
-  workerBox(w) { const u = FEEL.SPRITE_FT * this.cam.s, hgt = (heightOf(CHARS[w.id]) + (w.equip === 'rider' ? 5 : 0)) * u, x = this.sx(w.x), y = this.sy(w.y); return { x0: x - 8 * u, x1: x + 8 * u, y0: y - hgt, y1: y + 2 * u, cx: x, cy: y - hgt / 2 }; }
+  workerBox(w) { const u = FEEL.SPRITE_FT * this.cam.s, hgt = (heightOf(CHARS[w.id]) + (isRider(w.equip) ? 5 : 0)) * u, x = this.sx(w.x), y = this.sy(w.y); return { x0: x - 8 * u, x1: x + 8 * u, y0: y - hgt, y1: y + 2 * u, cx: x, cy: y - hgt / 2 }; }
 
   // ---- static scenery ----------------------------------------------------------------------------------
 
@@ -99,6 +100,14 @@ export class Renderer {
     // fans: a seat every few feet on every tier, each with its own arrival time and colour
     this.fans = []; this.seats = []; const seat = (path, z, n0, col) => { let c = 0; for (let i = 0; i < path.length - 1; i++) { const a = path[i], b = path[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.floor(len / 5.2); for (let k = 0; k < n; k++) { const f = (k + 0.5) / n, id = this.fans.length + n0; if (col && ++c % 9 === 0) continue; if (col) this.seats.push({ x: lerp(a[0], b[0], f), y: lerp(a[1], b[1], f), z, c: col }); this.fans.push({ x: lerp(a[0], b[0], f), y: lerp(a[1], b[1], f), z, u: hash2(id, 5, 11), c: FAN_COLORS[Math.floor(hash2(id, 9, 3) * FAN_COLORS.length)], ph: hash2(id, 2, 8) * 6.28 }); } } };
     this.tiers.forEach((t, i) => seat(standPath(70.5 + i * 9), t.z, i * 1000, t.seat)); this.bleachers.forEach((t, i) => seat(bl(8.5 + i * 7), t.z, 9000 + i * 100, null));
+    // the park's tiers, drawn once bought: plank bleachers behind the outfield wall in left- and right-centre, and an upper
+    // deck over the back of the grandstand. Each has its own fans, who come with the seats
+    const main = this.fans.length; const ofRow = (sg, off) => arc(sg * 0.33, sg * 0.64, off, 6);
+    this.ofBleach = []; for (const sg of [-1, 1]) for (let i = 0; i < 3; i++) this.ofBleach.push({ inner: ofRow(sg, 5 + i * 7), outer: ofRow(sg, 12 + i * 7), z: 3 + i * 3.5, col: i & 1 ? '#9c7d58' : '#ab8b63' });
+    this.ofBleach.forEach((t, i) => seat(ofRow(i < 3 ? -1 : 1, 8.5 + (i % 3) * 7), t.z, 20000 + i * 100, null)); this.fansOF = this.fans.splice(main);
+    this.upper = []; for (let i = 0; i < 4; i++) this.upper.push({ inner: standPath(84 + i * 8), outer: standPath(92 + i * 8), z: 34 + i * 3.5, col: i & 1 ? '#c9bfa4' : '#d3c9ae', seat: i < 2 ? PAL.seatBlue : PAL.brickRed });
+    const mainSeats = this.seats.length; this.upper.forEach((t, i) => seat(standPath(88 + i * 8), t.z, 30000 + i * 1000, t.seat)); this.fansUp = this.fans.splice(main); this.seatsUp = this.seats.splice(mainSeats);
+    this.upperFront = standPath(84); this.upperBack = standPath(116); this.upperRim = standPath(112);
     // upright things, each with the y it is sorted by
     const U = this.uprights = [];
     for (let i = 0; i < 19; i++) { const th = -0.93 + i * 0.103, r = fenceR(clamp(th, -0.785, 0.785)) + 38 + hash2(i, 3, 1) * 22; if (Math.abs(th) < 0.2 || (Math.abs(th) > 0.7 && Math.abs(th) < 0.86)) continue; U.push({ kind: 'tree', x: Math.sin(th) * r, y: Math.cos(th) * r, R: 6 + Math.floor(hash2(i, 9, 1) * 3), v: i % 3, ph: hash2(i, 4, 1) * 6 }); }
@@ -216,20 +225,20 @@ export class Renderer {
     { const sw = Math.max(1.2, 3 * s), sh = Math.max(1, 1.3 * s), bk = Math.max(1, 1 * s); for (const st of this.seats) { const sx = X(st.x) - sw / 2, sy = Y(st.y, st.z + 1.6); g.fillStyle = st.c; g.fillRect(sx, sy, sw, sh); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(sx, sy - bk, sw, bk); } }
     wallFace(this.standBack, 0, 26, PAL.fadedNavy); band(this.standRim, this.standBack, 26, PAL.vintageCream);
     if (sim.upgrades.bunting) { const cols = [PAL.fadedNavy, PAL.vintageCream, PAL.brickRed]; for (let i = 1; i < this.standRim.length - 1; i += 2) { const p = this.standRim[i], bx = X(p[0]), by = Y(p[1], 26); for (let k = 0; k < 3; k++) { g.fillStyle = cols[k]; g.beginPath(); g.arc(bx, by, (5 - k * 1.5) * s, 0, Math.PI); g.fill(); } } }
-    // the press box over home plate
-    { const pz = 26; box(-28, -132, 56, 12, 13, PAL.fadedNavy, PAL.vintageCream, pz); g.fillStyle = L.night > 0.4 ? '#ffd98a' : '#3d5470'; g.fillRect(X(-24), Y(-132, pz + 10), 48 * s, 4.5 * s); g.fillStyle = PAL.vintageCream; for (let i = 1; i < 6; i++) g.fillRect(X(-24 + i * 8) - 0.4 * s, Y(-132, pz + 10), 0.8 * s, 4.5 * s);
-      g.fillStyle = PAL.brickRed; g.fillRect(X(-30), Y(-132, pz + 14.5), 60 * s, 1.6 * s); g.fillStyle = PAL.warmCharcoal; g.fillRect(X(20) - 0.4 * s, Y(-126, pz + 28), 0.8 * s, 14 * s);
-      for (let i = 0; i < 4; i++) { const wv = this.reduced ? 0 : Math.sin(t * 3.1 - i) * 0.5 * s; g.fillStyle = i & 1 ? PAL.vintageCream : PAL.fadedNavy; g.fillRect(X(20) + (0.4 + i * 2.4) * s, Y(-126, pz + 28) + wv, 2.5 * s, 6 * s); } }
-    for (let i = 0; i < this.standRim.length - 1; i += 2) band([this.standRim[i], this.standRim[i + 1]], [this.standBack[i], this.standBack[i + 1]], 26, PAL.brickRed);
     const crowd = gd ? gd.crowd : 0, cheer = gd ? gd.cheer : 0;
+    const seatsDraw = (list) => { const sw = Math.max(1.2, 3 * s), sh = Math.max(1, 1.3 * s), bk = Math.max(1, 1 * s); for (const st of list) { const sx = X(st.x) - sw / 2, sy = Y(st.y, st.z + 1.6); g.fillStyle = st.c; g.fillRect(sx, sy, sw, sh); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(sx, sy - bk, sw, bk); } };
+    const fansDraw = (list) => { if (crowd <= 0.01) return; const fu = Math.max(1.6, u * 1.25); for (const f of list) { if (f.u > crowd) continue; const jump = cheer > 0.05 && !this.reduced ? Math.max(0, Math.sin(t * 9 + f.ph)) * cheer * 2.4 * s : 0, fx = X(f.x), fy = Y(f.y, f.z) - jump; g.fillStyle = f.c; g.fillRect(fx - fu / 2, fy - fu * 1.4, fu, fu * 1.4); g.fillStyle = f.ph > 3 ? PAL.skin : PAL.skinDeep; g.fillRect(fx - fu * 0.35, fy - fu * 2.1, fu * 0.7, fu * 0.7); } };
+    this._tierFans = fansDraw;
+    if (sim.upgrades.scoreboard && !this._bigPerch) { this._bigPerch = true; for (const k of [0, 1]) this.perches[k][2] = BIG_BOARD.z + BIG_BOARD.h + 9; }   // birds sit on the taller board
     if (crowd > 0.01) { const fu = Math.max(1.6, u * 1.25); for (const f of this.fans) { if (f.u > crowd) continue; const jump = cheer > 0.05 && !this.reduced ? Math.max(0, Math.sin(t * 9 + f.ph)) * cheer * 2.4 * s : 0, fx = X(f.x), fy = Y(f.y, f.z) - jump; g.fillStyle = f.c; g.fillRect(fx - fu / 2, fy - fu * 1.4, fu, fu * 1.4); g.fillStyle = f.ph > 3 ? PAL.skin : PAL.skinDeep; g.fillRect(fx - fu * 0.35, fy - fu * 2.1, fu * 0.7, fu * 0.7); } }
 
+    for (let i = 0; i < this.standRim.length - 1; i += 2) band([this.standRim[i], this.standRim[i + 1]], [this.standBack[i], this.standBack[i + 1]], 26, PAL.brickRed);
     // the field
     const S = this.surface; g.imageSmoothingEnabled = s < RES * 0.9; g.imageSmoothingQuality = 'high';
     g.drawImage(S.canvas, X(BOUNDS.x0), Y(BOUNDS.y1), GW / RES * s, GH / RES * s * K); g.imageSmoothingEnabled = false;
     const ov = (cvs, a) => { g.globalAlpha = a; g.imageSmoothingEnabled = true; g.drawImage(cvs, X(BOUNDS.x0), Y(BOUNDS.y1), GW / RES * s, GH / RES * s * K); g.imageSmoothingEnabled = false; g.globalAlpha = 1; };
     if (this.preview) ov(this.previewOverlay(this.preview.area, this.preview.pattern), 0.85);
-    if (dv && dv.guide && dv.showGuide && dv.phase === 'drive') ov(this.guideOverlay(dv.guide, dv.stage), 0.5);
+    if (dv && dv.guide && dv.showGuide && dv.phase === 'drive') ov(this.guideOverlay(dv.lanes, dv.stage), 0.5);
     if (this.hint) ov(this.areaOverlay(this.hint), this.reduced ? 0.7 : 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(t * 3.2)));
     if (this.selected && AREAS[this.selected]) ov(this.areaOverlay(this.selected), 0.95);
     if (this.routeFx) { const r = this.routeFx; r.t += dt; const a = clamp(1.6 - r.t, 0, 1) * 0.75; if (a <= 0) this.routeFx = null; else { g.strokeStyle = `rgba(255,248,225,${a})`; g.lineWidth = Math.max(1, 1.2 * s); g.setLineDash([5 * s, 5 * s]); g.lineDashOffset = -t * 30; g.beginPath(); for (const sg of r.segs) { g.moveTo(X(sg.a[0]), Y(sg.a[1])); g.lineTo(X(sg.b[0]), Y(sg.b[1])); } g.stroke(); g.setLineDash([]); } }
@@ -265,6 +274,8 @@ export class Renderer {
     this._life(dt, simDt); const actors = this._actors(alpha);
     for (const a of actors) { if (a.kind === 'ball') { g.beginPath(); g.ellipse(X(a.x), Y(a.y), 1.6 * s, 0.9 * s, 0, 0, 6.3); g.fill(); } else shadowBlob(a.x, a.y, a.sr || 4.5, a.sh || 14); }
 
+    // the outfield bleachers, behind the wall: back rows first, each riser facing the field
+    if (sim.upgrades.bleachers) { for (let i = this.ofBleach.length - 1; i >= 0; i--) { const tr = this.ofBleach[i], k = i % 3; band(tr.inner, tr.outer, tr.z, tr.col); wallFace(tr.inner, k ? this.ofBleach[i - 1].z : 0, tr.z, '#6b5338'); } this._tierFans(this.fansOF); }
     // walls
     wallFace(this.fence, 0, WALL_H, PAL.fadedNavy);
     if (sim.upgrades.ivy) { if (!this.ivy) { this.ivy = []; for (let i = 0; i < this.fence.length - 1; i++) for (let k = 0; k < 7; k++) { const f = Math.random(), a = this.fence[i], b = this.fence[i + 1]; this.ivy.push({ x: lerp(a[0], b[0], f), y: lerp(a[1], b[1], f), z: 1 + Math.random() * (WALL_H - 2.5), c: Math.random() < 0.5 ? '#5f9a55' : '#2f6b45' }); } }
@@ -272,6 +283,9 @@ export class Renderer {
       for (const v of this.ivy) { const th = Math.atan2(v.x, v.y); if (Math.abs(th - Math.atan2(this.fence[18][0], this.fence[18][1])) < 0.045) continue; g.fillStyle = v.c; g.fillRect(X(v.x) - 0.8 * s, Y(v.y, v.z) - 0.8 * s, 1.6 * s, 1.6 * s); } }
     sim.banners.forEach((n, k) => { const i = 9 + k * 4 + (9 + k * 4 >= 16 ? 4 : 0), m = this.fence[Math.min(this.fence.length - 2, i)], m2 = this.fence[Math.min(this.fence.length - 1, i + 1)]; g.fillStyle = PAL.brassYellow; g.beginPath(); g.moveTo(X(m[0]), Y(m[1], WALL_H - 0.5)); g.lineTo(X(m2[0]), Y(m2[1], WALL_H - 0.5)); g.lineTo(X(m2[0]), Y(m2[1], 1)); g.lineTo(X(m[0]), Y(m[1], 1)); g.fill();
       g.fillStyle = PAL.brickRed; g.font = `${Math.max(4, 4.6 * s)}px "Alfa Slab One", serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(`S${n}`, X((m[0] + m2[0]) / 2), Y((m[1] + m2[1]) / 2, WALL_H / 2)); });
+    // a title won in the postseason: a navy banner with a gold star, along the right-field wall
+    sim.titles.slice(0, 6).forEach((n, k) => { const i = 39 - k * 3, m = this.fence[i], m2 = this.fence[i + 1]; g.fillStyle = PAL.fadedNavy; g.beginPath(); g.moveTo(X(m[0]), Y(m[1], WALL_H - 0.3)); g.lineTo(X(m2[0]), Y(m2[1], WALL_H - 0.3)); g.lineTo(X(m2[0]), Y(m2[1], 0.6)); g.lineTo(X(m[0]), Y(m[1], 0.6)); g.closePath(); g.fill(); g.strokeStyle = PAL.brassYellow; g.lineWidth = Math.max(0.8, 0.7 * s); g.stroke();
+      g.fillStyle = PAL.brassYellow; g.font = `${Math.max(4, 4.4 * s)}px "Alfa Slab One", serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(`★${n}`, X((m[0] + m2[0]) / 2), Y((m[1] + m2[1]) / 2, WALL_H / 2)); });
     g.fillStyle = 'rgba(241,230,207,.2)'; if (!sim.upgrades.ivy) for (let i = 5; i < 44; i += 6) { if (i === 23) continue; const a = this.fence[i], b = this.fence[i + 2]; g.beginPath(); g.moveTo(X(a[0]), Y(a[1], 8.5)); g.lineTo(X(b[0]), Y(b[1], 8.5)); g.lineTo(X(b[0]), Y(b[1], 2.5)); g.lineTo(X(a[0]), Y(a[1], 2.5)); g.fill(); }
     { const a = this.fence[17], b = this.fence[19]; g.fillStyle = PAL.brassYellow; g.beginPath(); g.moveTo(X(a[0]), Y(a[1], 9)); g.lineTo(X(b[0]), Y(b[1], 9)); g.lineTo(X(b[0]), Y(b[1], 2)); g.lineTo(X(a[0]), Y(a[1], 2)); g.fill(); g.fillStyle = PAL.brickRed; const m = this.fence[18]; g.font = `${Math.max(4, 5 * s)}px "Alfa Slab One", serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText("'58", X(m[0]), Y(m[1], 5.5)); }
     path(this.fence, WALL_H); g.strokeStyle = PAL.vintageCream; g.lineWidth = Math.max(1.2, 2 * s); g.stroke();
@@ -281,6 +295,17 @@ export class Renderer {
     for (const sd of [this.sideL, this.sideR]) { g.beginPath(); let pen = false; for (const q of sd) { const gap = sd === this.sideL && Math.abs(q.t - GATE_T) < 9; if (gap) { pen = false; continue; } if (pen) g.lineTo(X(q.p[0]), Y(q.p[1], 3)); else { g.moveTo(X(q.p[0]), Y(q.p[1], 3)); pen = true; } } g.stroke(); }
     path(this.backstop, 3); g.stroke();
     { const a = linePt(-1, GATE_T - 9, foulW(GATE_T - 9)), b = linePt(-1, GATE_T + 9, foulW(GATE_T + 9)); g.fillStyle = PAL.brassYellow; g.fillRect(X(a[0]) - s, Y(a[1], 8), 2 * s, 8 * s); g.fillRect(X(b[0]) - s, Y(b[1], 8), 2 * s, 8 * s); }
+
+    // the upper deck and the press box stand high over the plate: drawn after the field so it cannot paint over them
+    if (sim.upgrades.upperdeck) {   // the upper deck: a cream fascia on the rim, four rows stepping back, a navy back wall
+      wallFace(this.upperFront, 26, 34, PAL.vintageCream); wallFace(this.upperFront, 30.5, 32, PAL.brickRed);
+      this.upper.forEach((tr, i) => { band(tr.inner, tr.outer, tr.z, tr.col); wallFace(tr.inner, i ? this.upper[i - 1].z : 34, tr.z, '#a3987e'); }); seatsDraw(this.seatsUp);
+      wallFace(this.upperBack, 44.5, 52, PAL.fadedNavy); band(this.upperRim, this.upperBack, 52, PAL.vintageCream); }
+    if (sim.upgrades.upperdeck) fansDraw(this.fansUp);
+    // the press box over home plate (on top of the upper deck, once there is one)
+    { const pz = sim.upgrades.upperdeck ? 52 : 26; box(-28, -132, 56, 12, 13, PAL.fadedNavy, PAL.vintageCream, pz); g.fillStyle = L.night > 0.4 ? '#ffd98a' : '#3d5470'; g.fillRect(X(-24), Y(-132, pz + 10), 48 * s, 4.5 * s); g.fillStyle = PAL.vintageCream; for (let i = 1; i < 6; i++) g.fillRect(X(-24 + i * 8) - 0.4 * s, Y(-132, pz + 10), 0.8 * s, 4.5 * s);
+      g.fillStyle = PAL.brickRed; g.fillRect(X(-30), Y(-132, pz + 14.5), 60 * s, 1.6 * s); g.fillStyle = PAL.warmCharcoal; g.fillRect(X(20) - 0.4 * s, Y(-126, pz + 28), 0.8 * s, 14 * s);
+      for (let i = 0; i < 4; i++) { const wv = this.reduced ? 0 : Math.sin(t * 3.1 - i) * 0.5 * s; g.fillStyle = i & 1 ? PAL.vintageCream : PAL.fadedNavy; g.fillRect(X(20) + (0.4 + i * 2.4) * s, Y(-126, pz + 28) + wv, 2.5 * s, 6 * s); } }
 
     // everything upright, far to near
     const list = this.uprights.concat(actors); list.sort((a, b) => b.y - a.y);
@@ -308,9 +333,11 @@ export class Renderer {
   /** Workers, their machines, parked equipment, ballplayers, birds and the ball as sortable things. */
   _actors(alpha) {
     const sim = this.sim, out = [];
-    for (const w of sim.workers) out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: w.equip === 'rider' ? 9 : 4.5, sh: 14 });
+    for (const w of sim.workers) out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: isRider(w.equip) ? 9 : 4.5, sh: 14 });
     if (sim.drive) { const w = sim.drive.boss; out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: 9, sh: 14 }); }
-    for (const e in NAV.park) if (!sim.equip[e] || (!sim.worker(sim.equip[e]).equip && !(e === 'rider' && sim.worker(sim.equip[e]).state === ST.COLLECT && sim.worker(sim.equip[e]).timer < FEEL.COLLECT_TIME * 0.5))) out.push({ kind: 'parked', e, x: NAV.park[e][0], y: NAV.park[e][1], sr: e === 'rider' ? 9 : 3, sh: 8 });
+    // the old red rider stays in the yard once the green one is bought; a mower being mounted is drawn with its driver
+    for (const e in NAV.park) { if (e === 'rider2' && !sim.upgrades.mower) continue; const h = sim.equip[e], hw = h && h !== 'boss' ? sim.worker(h) : null;
+      if (!h || (hw && !hw.equip && !(isRider(e) && hw.state === ST.COLLECT && hw.timer < FEEL.COLLECT_TIME * 0.5))) out.push({ kind: 'parked', e, x: NAV.park[e][0], y: NAV.park[e][1], sr: isRider(e) ? 9 : 3, sh: 8 }); }
     for (const w of sim.workers) if (w.equip === 'mat') { const hx = w.heading[0], hy = w.heading[1]; out.push({ kind: 'mat', x: lerp(w.px, w.x, alpha) - hx * 7.5, y: lerp(w.py, w.y, alpha) - hy * 7.5 + 0.01, w, sr: 5, sh: 1 }); }
     if (sim.gameday) { for (const a of sim.gameday.actors) out.push({ kind: 'player', a, x: lerp(a.px, a.x, alpha), y: lerp(a.py, a.y, alpha), sr: 3.6, sh: 11 }); const b = sim.gameday.ball; if (b) out.push({ kind: 'ball', x: b.x, y: b.y, z: b.z }); }
     for (const b of this.birds) out.push({ kind: 'bird', b, x: b.x, y: b.y - 0.5, sr: 1.5, sh: b.z * 0.3 });
@@ -336,10 +363,16 @@ export class Renderer {
         g.fillStyle = PAL.warmCharcoal; g.fillRect(X(o.x + o.w * 0.72), Y(o.y + o.d * 0.5, gz + 2), 2.4 * s, 5 * s);
         g.fillStyle = night > 0.5 ? '#ffd98a' : PAL.fadedNavy; g.fillRect(X(o.x + 3), Y(o.y, 9), 4 * s, 4 * s); g.fillRect(X(o.x + o.w - 7), Y(o.y, 9), 4 * s, 4 * s); g.fillRect(X(mx - 1.5), Y(o.y, hz + 4.5), 3 * s, 3 * s);
         g.fillStyle = o.roof; g.fillRect(X(mx - 2), Y(o.y, 7), 4 * s, 7 * s); break; }
-      case 'board': { const gd = sim.gameday, on = gd && gd.board.on, bx = X(BOARD.x), by = Y(BOARD.y, BOARD.z + BOARD.h), bw = BOARD.w * s, bh = BOARD.h * s;
-        g.fillStyle = PAL.warmCharcoal; g.fillRect(X(BOARD.x + 14), Y(BOARD.y, BOARD.z), 5 * s, BOARD.z * s); g.fillRect(X(BOARD.x + BOARD.w - 19), Y(BOARD.y, BOARD.z), 5 * s, BOARD.z * s);
+      case 'board': { const gd = sim.gameday, on = gd && gd.board.on, B = sim.upgrades.scoreboard ? BIG_BOARD : BOARD, vid = B === BIG_BOARD ? 24 : 0, bx = X(B.x), by = Y(B.y, B.z + B.h) + vid * s, bw = B.w * s, bh = (B.h - vid) * s;
+        g.fillStyle = PAL.warmCharcoal; g.fillRect(X(B.x + 14), Y(B.y, B.z), 5 * s, B.z * s); g.fillRect(X(B.x + B.w - 19), Y(B.y, B.z), 5 * s, B.z * s);
+        if (vid) {   // the video screen over the score: the clover between innings, the blimp's stars on game night
+          const vy = by - vid * s; g.fillStyle = PAL.warmCharcoal; g.fillRect(bx, vy, bw, vid * s); g.fillStyle = on ? '#18233a' : '#22303f'; g.fillRect(bx + 3 * s, vy + 2.5 * s, bw - 6 * s, (vid - 3.5) * s);
+          const cx = bx + 20 * s, cy = vy + vid * s / 2 + 0.5 * s, r = 3.6 * s; g.fillStyle = PAL.freshCut; for (const [dx, dy] of [[0, -1], [-1, 0.3], [1, 0.3]]) { g.beginPath(); g.arc(cx + dx * r, cy + dy * r, r, 0, 6.3); g.fill(); } g.fillRect(cx - 0.6 * s, cy + r * 0.5, 1.2 * s, 6 * s);
+          g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = on ? PAL.brassYellow : 'rgba(241,230,207,.75)'; g.font = `600 ${Math.max(7, 13 * s)}px "Barlow Condensed", sans-serif`;
+          const st = gd ? gd.stars : 0, scan = this.reduced ? 0 : (t * 0.6) % 1; g.fillText(gd && gd.phase !== 'clearing' ? `${'★'.repeat(st)}${'☆'.repeat(3 - st)}  FROM THE BLIMP` : 'WELCOME TO CLOVERFIELD', bx + 32 * s, cy);
+          g.fillStyle = 'rgba(241,230,207,.06)'; g.fillRect(bx + 3 * s, vy + 2.5 * s + scan * (vid - 6) * s, bw - 6 * s, 2 * s); }
         g.fillStyle = '#1d3a2e'; g.fillRect(bx, by, bw, bh); g.strokeStyle = PAL.vintageCream; g.lineWidth = Math.max(1, 1.4 * s); g.strokeRect(bx + 1.5 * s, by + 1.5 * s, bw - 3 * s, bh - 3 * s);
-        g.fillStyle = PAL.fadedNavy; g.fillRect(bx, by - 9 * s, bw, 9 * s); g.fillStyle = PAL.vintageCream; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${Math.max(5, 7 * s)}px "Alfa Slab One", serif`; g.fillText('CLOVERFIELD PARK', bx + bw / 2, by - 4.3 * s);
+        g.fillStyle = PAL.fadedNavy; g.fillRect(bx, by - (vid + 9) * s, bw, 9 * s); g.fillStyle = PAL.vintageCream; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${Math.max(5, 7 * s)}px "Alfa Slab One", serif`; g.fillText('CLOVERFIELD PARK', bx + bw / 2, by - (vid + 4.3) * s);
         g.fillStyle = on ? '#ffd98a' : 'rgba(241,230,207,.82)'; g.font = `600 ${Math.max(8, 17 * s)}px "Barlow Condensed", sans-serif`;
         const hs = gd ? gd.board.home : 0, as = gd ? gd.board.away : 0; g.textAlign = 'left'; g.fillText('CLOVERS', bx + 9 * s, by + 14.5 * s); g.fillText(sim.opponent().short.toUpperCase(), bx + 9 * s, by + 34 * s); g.textAlign = 'right'; g.fillText(String(hs), bx + bw - 10 * s, by + 14.5 * s); g.fillText(String(as), bx + bw - 10 * s, by + 34 * s);
         g.fillStyle = 'rgba(241,230,207,.35)'; g.fillRect(bx + 8 * s, by + 23.6 * s, bw - 16 * s, Math.max(1, 0.8 * s)); break; }
@@ -364,7 +397,7 @@ export class Renderer {
       case 'cat': { const c = this.cat; drawCat(g, X(o.x), Y(o.y, WALL_H), u * 0.85, { flip: c.dir < 0, sit: c.state === 'sit', moving: c.state === 'walk', step: c.step, tail: Math.sin(t * 2) > 0.6 ? 1 : 0 }); break; }
       case 'walker': { const f = o.f, fu = Math.max(1.6, u * 1.1), fx = X(o.x), fy = Y(o.y), b = (Math.floor(f.step / 2.5) & 1) * fu * 0.5; g.fillStyle = f.c; g.fillRect(fx - fu / 2, fy - fu * 2.2 - b, fu, fu * 1.5); g.fillStyle = f.skin; g.fillRect(fx - fu * 0.4, fy - fu * 3 - b, fu * 0.8, fu * 0.8); g.fillStyle = PAL.warmCharcoal; g.fillRect(fx - fu / 2, fy - fu * 0.7, fu * 0.4, fu * 0.7 - b); g.fillRect(fx + fu * 0.1, fy - fu * 0.7 + b, fu * 0.4, fu * 0.7 - b); break; }
       case 'cart': { const r = plotter(g, X(o.x), Y(o.y), u, false); r(-4, 2, 8, 2, PAL.weatheredWood); r(-4, 4, 1, 2, PAL.weatheredWood); r(3, 4, 1, 2, PAL.weatheredWood); r(-3, 0, 2, 2, PAL.warmCharcoal); r(1, 0, 2, 2, PAL.warmCharcoal); r(4, 3, 3, 1, '#6b4a32'); r(-2, 4, 3, 1, PAL.tree); break; }
-      case 'parked': { const x = X(o.x), y = Y(o.y); if (o.e === 'rider') drawRider(g, x, y, u, { view: 'side', pro: sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else if (o.e === 'hose') drawHose(g, x - 8 * u, y, u, {}); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
+      case 'parked': { const x = X(o.x), y = Y(o.y); if (isRider(o.e)) drawRider(g, x, y, u, { view: 'side', pro: o.e === 'rider' && sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else if (o.e === 'hose') drawHose(g, x - 8 * u, y, u, {}); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
       case 'mat': { this._mat(g, X(o.x), Y(o.y), u, sim.upgrades.mat, Math.abs(o.w.heading[0]) > 0.5); g.strokeStyle = '#6b4a32'; g.lineWidth = Math.max(1, u * 0.5); g.beginPath(); g.moveTo(X(o.x), Y(o.y)); g.lineTo(X(o.x + o.w.heading[0] * 7.5) - o.w.face * 3 * u, Y(o.y + o.w.heading[1] * 7.5, 9)); g.stroke(); break; }
       case 'worker': this._worker(g, o, X, Y, u, t); break;
       case 'player': { const a = o.a, ch = this._team(a.team), pose = a.moving ? 'stand' : a.pose === 'swing' ? 'swing' : a.pose === 'throw' ? 'throw' : a.role === 'BAT' && Math.abs(a.x + 7) < 1 ? 'bat' : 'stand'; drawPerson(g, X(o.x), Y(o.y), u * 0.9, ch, pose, { flip: a.face < 0, moving: a.moving, step: a.step, t }); break; }
@@ -378,13 +411,13 @@ export class Renderer {
     const w = o.w, sim = this.sim, ch = CHARS[w.id], x = X(o.x), hop = w.hop > 0 ? Math.sin(w.hop * Math.PI) * 3 * u : 0, y = Y(o.y) - hop, flip = w.face < 0;
     const hy = w.heading[1], view = w.moving && Math.abs(hy) > 0.82 ? (hy > 0 ? 'up' : 'down') : 'side';
     const has = w.equip, cheer = w.cheer > 0, working = w.state === ST.WORKING && w.working, opt = { flip, moving: w.moving, step: w.step, t: t + w.x * 0.01, view };
-    const mounting = w.state === ST.COLLECT && w.job && w.job.type === 'mow' && w.job.worker === w && NAV.park.rider && sim.equip.rider === w.id && w.timer < FEEL.COLLECT_TIME * 0.5;
-    if (has === 'rider' || mounting) {
+    const mounting = w.state === ST.COLLECT && w.job && w.job.type === 'mow' && w.job.worker === w && isRider(w.job.equip) && sim.equip[w.job.equip] === w.id && w.timer < FEEL.COLLECT_TIME * 0.5;
+    if (isRider(has) || mounting) {
       // the machine turns smoothly through the lane ends instead of snapping round
       const target = Math.atan2(w.heading[1], w.heading[0]); if (w._vh == null) w._vh = target; let dA = target - w._vh; while (dA > Math.PI) dA -= 2 * Math.PI; while (dA < -Math.PI) dA += 2 * Math.PI;
       w._vh += Math.sign(dA) * Math.min(Math.abs(dA), (this._dt || 0.016) * 5.2);
       const vx = Math.cos(w._vh), vy = Math.sin(w._vh), rv = mounting ? 'side' : Math.abs(vy) > 0.8 ? (vy > 0 ? 'up' : 'down') : 'side', fl = rv === 'side' ? (mounting ? false : vx < 0) : false;
-      const ro = { view: rv, flip: fl, pro: sim.upgrades.mower, running: w.moving && !mounting, t, dist: w.step };
+      const ro = { view: rv, flip: fl, pro: (mounting ? w.job.equip : has) === 'rider' && sim.upgrades.mower, running: w.moving && !mounting, t, dist: w.step };
       const mh = mounting ? Math.sin(Math.min(1, (FEEL.COLLECT_TIME * 0.5 - w.timer) / 0.35) * Math.PI) * 2 * u : 0;
       if (rv === 'down') { drawPerson(g, x, y, u, ch, cheer ? 'cheer' : 'ride', { ...opt, flip: false, seat: 6, moving: false, view: 'down' }); drawRider(g, x, y, u, ro); }
       else { const seat = drawRider(g, x, y, u, ro); drawPerson(g, x + (rv === 'side' ? (fl ? 3 : -3) * u : 0), y - mh, u, ch, cheer ? 'cheer' : 'ride', { ...opt, flip: fl, seat: seat + 1, back: rv === 'up', moving: false }); }
@@ -469,12 +502,12 @@ export class Renderer {
       // the deck throws clippings out of the chute on its right, more when the grass is long
       if (dv.blades && dv.v > 3) { const n = dt * (6 + 70 * dv.load); for (let k = 0; k < 3 && Math.random() < n - k; k++) { const side = 9 + Math.random() * 6; this.puff(w.x + hy * side - hx * 2, w.y - hx * side - hy * 2, 3, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 1, 4, 9 + dv.load * 10, 0.7 + dv.load * 0.5); } } }
     for (const w of sim.workers) {
-      if (w.equip === 'rider' && w.moving && simDt > 0 && Math.random() < dt * 4) { const bx = w.x - w.heading[0] * 7, by = w.y - w.heading[1] * 7; this.puff(bx, by, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9); }
+      if (isRider(w.equip) && w.moving && simDt > 0 && Math.random() < dt * 4) { const bx = w.x - w.heading[0] * 7, by = w.y - w.heading[1] * 7; this.puff(bx, by, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9); }
       if (w.state === ST.IDLE && w.pose === 'sip' && !w.path && Math.random() < dt * 2.2) this.puff(w.x + w.face * 5, w.y, 17, 'rgba(255,255,255,.7)', 1, 0.6, 7, 1.1);
     }
     if (simDt > 0) for (const w of sim.workers) { if (w.state !== ST.WORKING || !w.working || !w.job) { if (w.moving && !w.equip && Math.random() < dt * 1.5 && region(w.x, w.y) >= RG.SKIN) this.puff(w.x, w.y, 1, '#d9b38c', 1, 2, 4, 0.5); continue; }
       const ty = w.job.type, rate = dt * (ty === 'mow' ? 26 : ty === 'drag' ? 16 : ty === 'rake' ? 9 : 12); if (Math.random() > rate) continue; const hx = w.heading[0], hy = w.heading[1];
-      if (ty === 'mow') { const side = w.equip === 'rider' ? 12 : 6; this.puff(w.x - hx * 6 + (Math.random() - 0.5) * side * Math.abs(hy) + hy * 0, w.y - hy * 6 + (Math.random() - 0.5) * side * Math.abs(hx), 2.5, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 2, 5, 10, 2.4); }
+      if (ty === 'mow') { const side = isRider(w.equip) ? 12 : 6; this.puff(w.x - hx * 6 + (Math.random() - 0.5) * side * Math.abs(hy) + hy * 0, w.y - hy * 6 + (Math.random() - 0.5) * side * Math.abs(hx), 2.5, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 2, 5, 10, 2.4); }
       else if (ty === 'chalk') this.puff(w.x + hx * 3, w.y + hy * 3, 1, '#ffffff', 1, 3, 5, 0.6); else this.puff(w.x - hx * (ty === 'drag' ? 9 : -6), w.y - hy * (ty === 'drag' ? 9 : -6), 1, '#e3bd94', 1, 6, 6, 0.8); }
     // sprinkler heads, once set, throw a slow rotating arc of water over the outfield until the gates open
     if (simDt > 0 && sim.mode === 'day' && sim.sprinklers.length && this.parts.length < 230) for (const i of sim.sprinklers) { const p = SPRINKLERS[i]; if (!p) continue; const a = this.t * 1.7 + i * 1.9, n = dt * (this.reduced ? 8 : 40);
@@ -495,7 +528,7 @@ export class Renderer {
       const gr = g.createRadialGradient(cx, cy, 40 * s, cx, cy, R); gr.addColorStop(0, mixc([120, 126, 170], [255, 247, 226], lit)); gr.addColorStop(0.42, mixc([104, 110, 156], [226, 220, 214], lit)); gr.addColorStop(0.62, mixc([86, 92, 140], [128, 134, 176], lit)); gr.addColorStop(1, '#262d54'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
       g.globalCompositeOperation = 'lighter';
       TOWERS.forEach((p, i) => { if (lit < (i + 1) / 4 - 0.01) return; const lx = X(p[0]), ly = Y(p[1], 83), gr2 = g.createRadialGradient(lx, ly, 0, lx, ly, 62 * s); gr2.addColorStop(0, 'rgba(255,240,190,.85)'); gr2.addColorStop(0.25, 'rgba(255,236,180,.3)'); gr2.addColorStop(1, 'rgba(255,236,180,0)'); g.fillStyle = gr2; g.fillRect(lx - 62 * s, ly - 62 * s, 124 * s, 124 * s); });
-      if (this.sim.gameday && this.sim.gameday.board.on) { const bx = X(0), by = Y(BOARD.y, BOARD.z + BOARD.h / 2), gr3 = g.createRadialGradient(bx, by, 0, bx, by, 80 * s); gr3.addColorStop(0, 'rgba(255,214,130,.3)'); gr3.addColorStop(1, 'rgba(255,214,130,0)'); g.fillStyle = gr3; g.fillRect(bx - 80 * s, by - 80 * s, 160 * s, 160 * s); } }
+      if (this.sim.gameday && this.sim.gameday.board.on) { const B = this.sim.upgrades.scoreboard ? BIG_BOARD : BOARD, bx = X(0), by = Y(B.y, B.z + B.h / 2), gr3 = g.createRadialGradient(bx, by, 0, bx, by, 80 * s); gr3.addColorStop(0, 'rgba(255,214,130,.3)'); gr3.addColorStop(1, 'rgba(255,214,130,0)'); g.fillStyle = gr3; g.fillRect(bx - 80 * s, by - 80 * s, 160 * s, 160 * s); } }
     if (this.flash > 0.01) { g.globalAlpha = 1; g.globalCompositeOperation = 'lighter'; g.fillStyle = `rgba(255,240,200,${0.3 * this.flash})`; g.fillRect(0, 0, w, h); }
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
   }

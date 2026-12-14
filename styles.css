@@ -202,8 +202,11 @@ body[data-mode="gameday"] #chip-field { pointer-events: none; }
 .crewchip b { font: 600 var(--t-s)/1.1 var(--body); letter-spacing: .02em; } .crewchip span { grid-column: 1 / -1; font-size: var(--t-xs); line-height: 1.15; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crewchip i { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--p, 0) * 100%); background: var(--brass); }
 .crewchip[data-free="1"] { border-color: var(--brick); } .crewchip[data-free="1"] span { color: var(--brick); font-weight: 600; }
+.crewchip .mower { justify-self: end; font: 600 11px/1 var(--body); font-style: normal; letter-spacing: .08em; color: var(--cream); background: var(--green); border-radius: 4px; padding: 2px 4px; } .crewchip .mower[data-m="rider2"] { background: var(--brick); }
 .crewchip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--navy)); }
 body:not([data-mode="day"]) .crewstrip { display: none; }
+/* a sheet open while you drive sits where the crew strip does: the sheet wins (in short landscape the strip is up top) */
+@media not ((orientation: landscape) and (max-height: 520px)) { body:has(#sheet:not([hidden])) .crewstrip { display: none; } }
 /* while driving the prompt sits above the crew cards, not behind them */
 body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2) + 52px + var(--s2)); }
 /* tomorrow's card on the summary */
@@ -228,3 +231,15 @@ body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) 
 .story p.no::before { background: var(--brick); }
 .story p.held::before { background: var(--brass); }
 .nextcard .weighs b { font: 600 var(--t-s)/1.3 var(--body); }
+
+/* save codes: the one place text is typed or selected */
+.sheet textarea.code { display: block; width: 100%; margin: var(--s2) 0; padding: var(--s2); font: 600 var(--t-xs)/1.3 var(--body); letter-spacing: .02em; color: var(--navy); background: #fbf3e2; border: 2px solid var(--navy); border-radius: 8px; resize: none; word-break: break-all; user-select: text; -webkit-user-select: text; touch-action: auto; }
+/* a new season's news, on the morning card and the summary's next card */
+.today .news, .nextcard .news { font-size: var(--t-xs); font-weight: 600; color: var(--green); line-height: 1.3; }
+.nextcard .news { margin-top: var(--s1); }
+/* a groundskeeper: their specialty and their story so far */
+.skill { font-size: var(--t-s); line-height: 1.3; margin: var(--s2) 0; } .skill .lv { color: var(--brass); letter-spacing: .1em; } .skill > span:last-child { color: var(--muted); font-weight: 400; }
+.storyline { margin: var(--s2) 0 var(--s3); padding: var(--s2) var(--s3); border-left: 3px solid var(--brass); background: rgba(43, 58, 85, .05); }
+.storyline small { display: block; font-size: var(--t-xs); letter-spacing: .1em; color: var(--brick); font-weight: 600; margin-bottom: 2px; }
+.storyline p { font-size: var(--t-s); font-weight: 400; line-height: 1.3; margin-top: 3px; } .storyline p.old { color: var(--muted); font-size: var(--t-xs); }
+.nw { white-space: nowrap; }

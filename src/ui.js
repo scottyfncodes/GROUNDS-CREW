@@ -1,8 +1,8 @@
 // The interface: a compact top bar, a bottom bar, one small sheet at a time. The stadium stays the subject.
-import { UPGRADES, PATTERNS, PAY, SEASON_GAMES, EVENTS, DAY } from './config.js';
-import { clockText } from './season.js';
+import { UPGRADES, PATTERNS, PAY, SEASON_GAMES, EVENTS, DAY, SKILL } from './config.js';
+import { clockText, seasonNews } from './season.js';
 import { AREAS } from './geometry.js';
-import { JOBS, JOB_OF_AREA, ST } from './sim.js';
+import { JOBS, JOB_OF_AREA, ST, isRider, SPLIT_GUIDE } from './sim.js';
 import { STAMPS, stamp, emptyDesign, countCells, PAINTABLE, COLS, ROWS, cellCenter } from './design.js';
 import { region, RG } from './geometry.js';
 import { makePostcard, sharePostcard } from './postcard.js';
@@ -13,7 +13,7 @@ const X = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L
 const gem = '<i class="gem" aria-hidden="true"></i>';
 const word = (kind, c) => (c >= 0.97 ? (kind === 'grass' ? 'Fresh cut' : kind === 'dirt' ? 'Smooth' : 'Crisp') : c >= 0.6 ? (kind === 'grass' ? 'Growing out' : kind === 'dirt' ? 'Scuffed' : 'Fading') : kind === 'grass' ? 'Shaggy' : kind === 'dirt' ? 'Torn up' : 'Faint');
 /** The hands-on job a card makes worth doing yourself. */
-const HERO = { trace: 'Yours today: drive the drawing in, one pass up and down the lanes.', touchup: 'Yours today: a quick touch-up of the worn patches.', full: 'Yours today: the full cut, by hand.', crew: 'Yours today: a two-way cut is a crew job. Give them the rider, then take it back for the foul grass.' };
+const HERO = { split: 'Yours today: split the two-way cut. You drive one way, the crew the other, on the two mowers.', trace: 'Yours today: drive the drawing in, one pass up and down the lanes.', touchup: 'Yours today: a quick touch-up of the worn patches.', full: 'Yours today: the full cut, by hand.', crew: 'Yours today: a two-way cut is a crew job. Give them the rider, then take it back for the foul grass.' };
 /** Clock minutes as a plain length, to the nearest five: "45 min", "2 h 10 min". */
 const dur = (min) => { const m = Math.max(5, Math.round(min / 5) * 5), h = Math.floor(m / 60), r = m % 60; return h ? `${h} h${r ? ` ${r} min` : ''}` : `${r} min`; };
 const near5 = (m) => clockText(Math.round(m / 5) * 5);
@@ -37,7 +37,7 @@ export class UI {
     $('sheet').addEventListener('input', (e) => { if (e.target.id === 'volume') g.setVolume(e.target.value / 100); });
     $('summary').addEventListener('click', (e) => { if (e.target.closest('#next-day')) { g.sound.click(); g.nextDay(); } else if (e.target.closest('#postcard')) { g.sound.click(); this.postcard(); } });
     this.bindPad();
-    addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; const k = e.key;
+    addEventListener('keydown', (e) => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; const k = e.key;
       if (g.sim.mode === 'title' && (k === ' ' || k === 'Enter')) { e.preventDefault(); g.sound.unlock(); g.start(); return; }
       if (k === 'Escape') this.close(); else if (k === ' ') { e.preventDefault(); g.togglePause(); } else if (k === '1' || k === '2' || k === '4') g.setSpeed(+k); else if (k === '0') g.renderer.reset();
       else if (g.sim.mode === 'day' && !e.target.closest('button, a')) { const kk = k.toLowerCase(); if (k === 'Enter' || kk === 't') this.toggle('tasks'); else if (kk === 'c') this.toggle('crew'); else if (kk === 's') this.toggle('shop'); else if (kk === 'g') this.gates(); }
@@ -61,7 +61,9 @@ export class UI {
   strip(sim) {
     const el = $('crewstrip'); let h = '', key = '';
     for (const w of sim.workers) { const free = w.state === ST.IDLE && !w.path && sim.mode === 'day', p = w.job ? sim.jobProgress(w.job) : 0, st = free ? 'Free · tap for a job' : sim.statusOf(w).replace(/ · \d+%$/, '');
-      key += w.id + st + Math.round(p * 20) + '|'; h += `<button class="crewchip" type="button" data-w="${w.id}" data-free="${free ? 1 : ''}" style="--p:${p.toFixed(2)}" aria-label="${esc(w.name)}: ${esc(st)}"><b>${esc(w.name)}</b><span>${esc(st)}</span><i></i></button>`; }
+      // which mower they are on, once there are two
+      const m = sim.upgrades.mower && isRider(w.equip || (w.job && w.job.equip)) ? w.equip || w.job.equip : null, tag = m ? `<em class="mower" data-m="${m}">${m === 'rider2' ? 'RED' : 'GREEN'}</em>` : '';
+      key += w.id + st + m + Math.round(p * 20) + '|'; h += `<button class="crewchip" type="button" data-w="${w.id}" data-free="${free ? 1 : ''}" style="--p:${p.toFixed(2)}" aria-label="${esc(w.name)}: ${esc(st)}${m ? `, on the ${sim.mowerName(m)}` : ''}"><b>${esc(w.name)}</b>${tag}<span>${esc(st)}</span><i></i></button>`; }
     if (sim.handoff) { key += 'q'; h += `<button class="crewchip" type="button" disabled><b>Your lanes</b><span>Next free hand</span></button>`; }
     if (this.cache.strip !== key) { this.cache.strip = key; el.innerHTML = h; }
   }
@@ -88,8 +90,11 @@ export class UI {
       if (c.areas.length > 1) h += `<div class="tabs" role="tablist">${c.areas.map((k) => `<button class="opt" type="button" role="tab" aria-selected="${k === c.area}" data-act="area" data-arg="${k}">${esc(AREAS[k].label)}</button>`).join('')}</div>`;
       if (def.patterned && !active) { const req = c.area === 'outfield' && sim.card.event === 'pattern' ? sim.card.pattern : null; h += `<div class="opts" role="group" aria-label="Mowing pattern">${sim.patternsOwned(c.area).map((p) => p.id === 'design' ? `<button class="opt" type="button" data-act="draw" aria-pressed="${c.pattern === 'design'}"><i class="swatch swatch--design"></i>${countCells(sim.design) ? esc(sim.designName) : 'Draw your own'}${sim.card.event === 'art' ? '<span class="tag">ASKED</span>' : !sim.designsMowed ? '<span class="tag">NEW</span>' : ''}</button>` : `<button class="opt" type="button" aria-pressed="${p.id === c.pattern}" data-act="pattern" data-arg="${p.id}"><i class="swatch swatch--${p.id}"></i>${esc(p.name)}${p.id === req ? '<span class="tag">ASKED</span>' : ''}</button>`).join('')}${sim.patternsLocked(c.area).map((p) => `<button class="opt" type="button" disabled aria-label="${esc(p.name)}: the outfield needs the Better Mower to cut it in a day"><i class="swatch swatch--${p.id}"></i>${esc(p.name)}<span class="tag">BETTER MOWER</span></button>`).join('')}</div>`; }
       if (active) h += `<p class="sub">${esc(sim.statusOf(active.worker))} (${esc(active.worker.name)})</p><div class="actions"><button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${active.worker.id}">Watch</button><button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${active.worker.id}">Call it off</button></div>`;
-      else if (def.equip === 'rider') { const dwhy = sim.driveBlocked(c.pattern === 'design' ? 'design' : null), send = why ? esc(why) : `Send ${esc(who.name)}`;
-        h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>Drive it</button></div>`;
+      else if (def.equip === 'rider') { const dwhy = sim.driveBlocked(c.pattern === 'design' ? 'design' : null), other = sim.drive && c.area === 'outfield' && sim.drive.guide === c.pattern && SPLIT_GUIDE[c.pattern], send = why ? esc(why) : `Send ${esc(who.name)}${other ? ' the other way' : ''}`;
+        // a two-way cut with both mowers in the shed: you take one direction, a groundskeeper the other, side by side
+        const split = c.area === 'outfield' && SPLIT_GUIDE[c.pattern] && sim.upgrades.mower && !sim.equip.rider && !sim.equip.rider2 && !why && !dwhy && who;
+        if (split) h += `<button class="enamel" type="button" data-act="split">Split it with ${esc(who.name)}</button><p class="sub center">You drive one way on the green mower, ${esc(who.name)} the other way on the red one.</p>`;
+        h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel${split ? ' enamel--quiet' : ''}" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>${split ? 'Drive it all' : 'Drive it'}</button></div>`;
         if (dwhy || why) h += `<p class="why">${esc(dwhy || why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; else if (def.patterned && sim.tutorial < 5) h += `<p class="sub center">Driving yourself, the pattern shows as faint guide lines.</p>`; }
       else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; }
       if (!active && v < 0.97 && c.pattern !== 'design') h += `<p class="cost">${this.costLine(key, who, def.patterned ? c.pattern : null)}</p>`;
@@ -109,7 +114,10 @@ export class UI {
       if (job) h += `<p class="sub">${esc(sim.statusOf(job.worker))} (${esc(job.worker.name)})</p>`;
       else { h += `<p class="sub">In a heat wave, grass nobody waters browns by first pitch, and the craft bonus takes the hit.</p><button class="enamel" type="button" data-act="assign-water" ${why ? 'disabled' : ''}>${why || !who ? 'Water the grass' : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; }
     } else if (this.kind === 'worker') {
-      const w = sim.worker(c.id); h += this.head(w.name, w.bio) + `<p class="set"><span id="w-status">${esc(sim.statusOf(w))}</span></p>`;
+      const w = sim.worker(c.id), lv = sim.level(w.id), story = sim.story(w.id); h += this.head(w.name, w.bio) + `<p class="set"><span id="w-status">${esc(sim.statusOf(w))}</span></p>`;
+      // their specialty, how far training has taken it, and their story so far (the newest line first)
+      h += `<p class="skill"><b>Specialty: ${esc(w.specName)}</b> <span class="lv" aria-label="${['Untrained', 'Trained', 'Mastered'][lv]}">${'●'.repeat(lv + 1)}${'○'.repeat(2 - lv)}</span> <span>${Math.round((sim.skill(w.id, SKILL.gear[w.spec][0]) - 1) * 100)}% faster ${{ mow: 'on a mower', drag: 'with the drag mat', lines: 'chalking and raking' }[w.spec]}</span></p>`;
+      h += `<div class="storyline"><small>${esc(w.name.toUpperCase())}'S STORY · ${story.length} OF 5</small>${story.slice().reverse().map((t, i) => `<p class="${i ? 'old' : ''}">${esc(t)}</p>`).join('')}</div>`;
       h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${w.id}">${this.game.renderer.follow === w.id ? 'Stop watching' : 'Watch'}</button>${w.job ? `<button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${w.id}">Call it off</button>` : ''}</div>`;
       if (w.state === ST.IDLE && sim.mode === 'day') h += `<p class="sub" style="text-align:center;margin-top:12px">Tap part of the field to give ${esc(w.name)} a job.</p>`;
     } else if (this.kind === 'crew') {
@@ -125,14 +133,21 @@ export class UI {
         h += `<button class="row" type="button" data-act="goto" data-arg="${def.area}"><span><b>${esc(def.label)}${tag}</b><span>${pips(v)}${esc(word(AREAS[def.area].kind, v))}${done || job ? '' : takes(key)}</span></span><span class="state ${done && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : done ? 'Done' : sim.paid[key] ? 'Touch up' : `${gem}${sim.jobPay(key)}`}</span></button>`; }
       h += '</div>';
     } else if (this.kind === 'shop') {
-      const item = (u) => { const own = sim.upgrades[u.id], can = sim.bucks >= u.cost; return `<button class="row" type="button" data-act="buy" data-arg="${u.id}" ${own || !can ? 'disabled' : ''}><span><b>${esc(u.name)}</b><span>${esc(u.blurb)}</span></span><span class="state ${own ? 'ok' : 'price'}">${own ? 'Owned' : gem + u.cost}</span></button>`; };
-      h += this.head('Equipment shed', `You have ${sim.bucks} Grounds Bucks`) + `<p class="group">Equipment</p><div class="rows">${UPGRADES.filter((u) => u.kind === 'equipment').map(item).join('')}</div><p class="group">The ballpark</p><div class="rows">${UPGRADES.filter((u) => u.kind === 'ballpark').map(item).join('')}</div>`; if (false) h += `<div class="rows">${UPGRADES.map((u) => { const own = sim.upgrades[u.id], can = sim.bucks >= u.cost; return `<button class="row" type="button" data-act="buy" data-arg="${u.id}" ${own || !can ? 'disabled' : ''}><span><b>${esc(u.name)}</b><span>${esc(u.blurb)}</span></span><span class="state ${own ? 'ok' : 'price'}">${own ? 'Owned' : gem + u.cost}</span></button>`; }).join('')}</div>`;
+      // the long arc: what is in reach now, and what each locked row waits on (bought first, or a groundskeeper hired)
+      const item = (u) => { const own = sim.upgrades[u.id], open = sim.canBuy(u), can = open && sim.bucks >= u.cost, need = u.needs && !sim.upgrades[u.needs] ? UPGRADES.find((x) => x.id === u.needs).name : u.who && !sim.workers.some((w) => w.id === u.who) ? 'Hire Pearl' : null;
+        return `<button class="row" type="button" data-act="buy" data-arg="${u.id}" ${own || !can ? 'disabled' : ''}><span><b>${esc(u.name)}</b><span>${esc(need && !own ? `After ${need}. ${u.blurb}` : u.blurb)}</span></span><span class="state ${own ? 'ok' : 'price'}">${own ? 'Owned' : gem + u.cost}</span></button>`; };
+      const group = (kind, title) => `<p class="group">${title}</p><div class="rows">${UPGRADES.filter((u) => u.kind === kind).map(item).join('')}</div>`;
+      h += this.head('Equipment shed', `You have ${sim.bucks} Grounds Bucks`) + group('equipment', 'Equipment') + group('crew', 'The crew') + group('ballpark', 'Charm') + group('park', `The park · ${sim.fans().toLocaleString('en-US')} seats`);
     } else if (this.kind === 'settings') {
       const st = this.game.settings; h += this.head('Settings', `Season ${sim.card.season}, game ${sim.card.game} · all-time ${sim.record.w}–${sim.record.l}`);
       h += `<div class="set"><span>Sound</span><button class="opt" type="button" data-act="mute" aria-pressed="${!st.muted}">${st.muted ? 'Off' : 'On'}</button></div><label class="set"><span>Volume</span><input id="volume" type="range" min="0" max="100" value="${Math.round(st.volume * 100)}" aria-label="Volume"></label>`;
       h += `<div class="set"><span>Steering</span><span class="seg"><button class="opt" type="button" data-act="steer" data-arg="under" aria-pressed="${st.steer !== 'on'}">Under the mower</button><button class="opt" type="button" data-act="steer" data-arg="on" aria-pressed="${st.steer === 'on'}">On it</button></span></div>`;
       h += `<div class="set"><span>Camera</span><button class="opt" type="button" data-act="recenter">Whole park</button></div><div class="set"><span>Progress</span><button class="opt" type="button" data-act="${c.confirm ? 'reset-yes' : 'reset'}">${c.confirm ? 'Yes, start over' : 'Start over'}</button></div>`;
       if (c.confirm) h += `<p class="why">This clears your days, bucks, upgrades and the field. Tap again to confirm.</p>`;
+      // save codes: this morning's park as text, to carry to another device
+      h += `<div class="set"><span>Save code</span><span class="seg"><button class="opt" type="button" data-act="code-out" aria-pressed="${!!c.code}">Copy code</button><button class="opt" type="button" data-act="code-in" aria-pressed="${!!c.load}">Load a code</button></span></div>`;
+      if (c.code) { const d = sim.codeState(); h += `<textarea class="code" readonly aria-label="Your save code" rows="3">${esc(c.code)}</textarea><p class="sub">Your park as of this morning: day ${d.day}, ${d.bucks} Grounds Bucks. Keep the code somewhere safe.</p>`; }
+      if (c.load) h += `<textarea class="code" id="code-in" aria-label="Paste a save code" rows="3" placeholder="Paste a code that starts with GC5."></textarea><button class="enamel" type="button" data-act="code-load">Load this park</button><p class="${c.err ? 'why' : 'sub'}">${esc(c.err || 'This replaces the park on this device. Its morning starts afresh.')}</p>`;
       if (this.game.logo) h += `<div class="logo" role="img" aria-label="GROUNDS CREW, Cloverfield Park">${this.game.logo}</div>`;
       h += `<p class="about">Tap the field or a groundskeeper. Drag to look around, pinch to zoom, double-tap to see the whole park. Keys: Enter or T tasks, C crew, S shop, G gates, Space pause, 1/2/4 speed.<br><span class="haveanapp-byline" data-haveanapp>GROUNDS CREW <a class="haveanapp-byline__by" href="https://haveanapp.com" rel="noopener" target="_blank">by HaveAnApp</a></span></p>`;
     } else if (this.kind === 'unfinished') {
@@ -157,6 +172,7 @@ export class UI {
       case 'mow-design': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'mow:outfield', 'design'); if (res.ok) { this.close(); g.saveSoon(); } else this.toast(res.reason); break; }
       case 'drive': g.drive(c.area === 'outfield' ? c.pattern : sim.patterns.outfield); break;
       case 'drive-design': g.drive('design'); break;
+      case 'split': { const who = c.worker || (sim.freeWorker() || {}).id; if (!g.drive(c.pattern)) break; const res = sim.assign(who, 'mow:outfield', c.pattern); if (!res.ok) this.toast(res.reason); g.saveSoon(); break; }
       case 'water': this.open('water', { worker: c && c.worker }); break;
       case 'assign-water': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'water:grass'); if (res.ok) { this.close(); g.saveSoon(); } else { this.toast(res.reason); this.render(); } break; }
       case 'steer': g.setSteer(arg); this.render(); break;
@@ -165,13 +181,20 @@ export class UI {
       case 'watch': g.renderer.follow = g.renderer.follow === arg ? null : arg; if (g.renderer.follow) { g.renderer.userMoved = true; this.close(); } else { g.renderer.reset(); this.render(); } break;
       case 'worker': g.renderer.focus([sim.worker(arg).x, sim.worker(arg).y]); this.openWorker(arg); break;
       case 'goto': g.renderer.focus(AREAS[arg].focus); this.openArea([arg], c && c.worker); break;
-      case 'buy': if (sim.buy(arg)) { this.render(); g.saveSoon(); this.toast(`${UPGRADES.find((u) => u.id === arg).name} is yours.`); if (arg !== 'patterns') { this.close(); const at = { bunting: [0, -90], flowers: [0, -120], ivy: [0, 330], crew3: [-205, 80] }[arg] || [-215, 96]; g.renderer.focus(at, g.renderer.home.s * 1.7); } } break;
+      case 'buy': if (sim.buy(arg)) { const u = UPGRADES.find((x) => x.id === arg); this.render(); g.saveSoon(); this.toast(u.who ? `${sim.worker(u.who).name}: ${u.name.split(':')[0].toLowerCase()} done.` : `${u.name} is yours.`);
+        // something to see: the camera goes to it (training and the pattern book stay in the shed)
+        const at = { bunting: [0, -90], flowers: [0, -120], ivy: [0, 330], crew3: [-205, 80], tarp: [0, 90], sprinklers: [0, 250], bleachers: [0, 400], scoreboard: [0, 440], upperdeck: [0, -100], mower: [-245, 96], mat: [-215, 96], liner: [-215, 96] }[arg];
+        if (at) { this.close(); g.renderer.focus(at, g.renderer.home.s * (arg === 'bleachers' || arg === 'upperdeck' ? 1.2 : 1.7)); } } break;
       case 'mute': g.setMuted(!g.settings.muted); this.render(); break;
       case 'recenter': g.renderer.reset(); this.close(); break;
       case 'reset': c.confirm = true; this.render(); break;
       case 'reset-yes': g.resetProgress(); break;
+      case 'code-out': g.exportCode().then((code) => { c.code = code; c.load = false; this.render(); const ta = $('sheet').querySelector('textarea.code'); if (ta) ta.select();
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(() => this.toast('Save code copied.'), () => this.toast('Select the code and copy it.')); }); break;
+      case 'code-in': c.load = !c.load; c.code = null; c.err = null; this.render(); break;
+      case 'code-load': { const ta = $('code-in'); if (!ta) break; g.importCode(ta.value).then((res) => { if (!res.ok) { const keep = ta.value; c.err = res.reason; this.render(); const t2 = $('code-in'); if (t2) t2.value = keep; } }); break; }
       case 'gates-yes': this.close(); g.openGates(); break;
-      case 'ask-gus': { const sim = g.sim, a = sim.advice(); this.asked = sim.day; sim.say(sim.worker(a.id), "Here's what I'd do, boss.", 3); this.render(); break; }
+      case 'ask-gus': { const sim = g.sim, a = sim.askGus(); g.saveSoon(); sim.say(sim.worker(a.id), "Here's what I'd do, boss.", 3); this.render(); break; }
     }
   }
 
@@ -186,8 +209,8 @@ export class UI {
     return `<b>More work than daylight,</b> by about ${dur(-p.spare)} before the ${gates} gates.`;
   }
   /** Gus's advice: a button until it is asked for, then his words, kept for the day. */
-  gusLine() { const sim = this.game.sim, a = sim.advice(); if (this.asked !== sim.day) return `<button class="enamel enamel--quiet ask" type="button" data-act="ask-gus">Ask ${esc(a.who)}</button>`;
-    return `<p class="gus"><b>${esc(a.who)}:</b> “${esc(a.text)}”</p>`; }
+  gusLine() { const sim = this.game.sim, a = sim.advice(); if (!sim.gus || sim.gus.day !== sim.day) return `<button class="enamel enamel--quiet ask" type="button" data-act="ask-gus">Ask ${esc(a.who)}</button>`;
+    return `<p class="gus"><b>${esc(a.who)}:</b> “${esc(sim.gus.text)}”</p>`; }
   /** The estimate's verdict, looked at again every couple of seconds at most (it is only for a prompt). */
   fitSoon() { const sim = this.game.sim, c = this.cache; if (!c.fit || Math.abs(sim.time - c.fit.t) > 2) c.fit = { t: sim.time, v: sim.dayPlan().fit }; return c.fit.v; }
   /** Clock minutes a job takes: the crew's time (for one groundskeeper), or yours on the riding mower, just the long grass. */
@@ -203,7 +226,7 @@ export class UI {
   tonightBlock() { const sim = this.game.sim, c = sim.card; if (!c.event) return `<p class="tonight"><b>Tonight:</b> the ${esc(c.opp.name)}. Game ${c.game} of ${SEASON_GAMES}. Gates at ${clockText(sim.gate, true)}.</p>`; const met = sim.cardMet();
     return `<p class="tonight"><b>Tonight, ${esc(c.opp.short)}:</b> ${esc(c.text)}${c.bonus ? ` <span class="${met ? 'ok' : 'no'}">${met ? `✓ +${c.bonus}` : `+${c.bonus} if done`}</span>` : met ? ' <span class="ok">✓</span>' : ''}${weighs(c)}</p>`; }
   /** Show tonight's card for a few seconds at the start of a day. */
-  showCard() { const sim = this.game.sim, c = sim.card, el = $('today'), hero = HERO[c.hero] ? `<em>${HERO[c.hero]}</em>` : ''; const plan = this.planLine(); el.innerHTML = `<b>vs ${esc(c.opp.name)} <span>GAME ${c.game} OF ${SEASON_GAMES} · GATES ${clockText(sim.gate, true)}</span></b>${sim.night && sim.night.note ? `<p class="night">${esc(sim.night.note)}</p>` : ''}<p>${esc(c.text)}${c.bonus ? ` <strong>+${c.bonus}</strong>` : ''}${weighs(c)}</p>${hero}${plan ? `<p class="plan">${plan}</p>` : ''}`; el.hidden = false; this.cardT = 10; }
+  showCard() { const sim = this.game.sim, c = sim.card, el = $('today'), hero = HERO[c.hero] ? `<em>${HERO[c.hero]}</em>` : ''; const plan = this.planLine(); const news = !c.post && c.game === 1 ? seasonNews(c.season) : null; el.innerHTML = `<b>vs ${esc(c.opp.name)} <span>${c.post ? `POSTSEASON · GAME ${c.post} OF 3${c.post > 1 ? ` · <span class="nw">SERIES ${sim.post.w}–${sim.post.l}</span>` : ''}` : `GAME ${c.game} OF ${SEASON_GAMES}`} · <span class="nw">GATES ${clockText(sim.gate, true)}</span></span></b>${news ? `<p class="news">${esc(news)}</p>` : ''}${sim.night && sim.night.note ? `<p class="night">${esc(sim.night.note)}</p>` : ''}<p>${esc(c.text)}${c.bonus ? ` <strong>+${c.bonus}</strong>` : ''}${weighs(c)}</p>${hero}${plan ? `<p class="plan">${plan}</p>` : ''}`; el.hidden = false; this.cardT = 10; }
   hideCard() { $('today').hidden = true; this.cardT = 0; }
   /** The drawing pad: the outfield seen straight down, one square per 16 ft; drag to paint or erase. */
   drawPad() {
@@ -304,8 +327,12 @@ export class UI {
     const sim = this.game.sim; $('skip').hidden = sim.mode !== 'gameday'; const sum = $('summary');
     if (sim.mode === 'summary') { const s = sim.summary, row = (r) => `<div><span>${esc(r.label)}</span><b>${gem}${r.v}</b></div>`, ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10 < 4 ? n % 10 : 0] || 'th');
       const table = s.table.map((t, i) => `<div class="${t.us ? 'us' : ''}"><span>${i + 1}</span><span>${esc(t.name)}</span><span>${t.w}–${t.l}</span></div>`).join('');
-      const nx = s.next, nextLine = `<div class="nextcard"><small>${s.seasonOver ? `SEASON ${s.season + 1} OPENS` : 'TOMORROW'} · VS ${esc(nx.opp.short.toUpperCase())} · GATES ${clockText(nx.gate, true)}</small><b>${nx.event ? esc(EVENTS[nx.event].name) : 'A plain night'}</b><p>${esc(nx.event ? nx.text : `The ${nx.opp.name} are in town.`)}${HERO[nx.hero] ? ` ${esc(HERO[nx.hero])}` : ''}${weighs(nx)}</p></div>`;
-      sum.innerHTML = `<small>SEASON ${s.season} · GAME ${s.game} OF ${SEASON_GAMES}</small><h2>${s.win ? 'Clovers win' : `${esc(s.opp.short)} win`}</h2><p class="score">Clovers ${s.home}, ${esc(s.opp.short)} ${s.away} · ${s.record.w}–${s.record.l}, ${ord(s.place)} of 6</p>${s.seasonOver ? `<p class="pennant">${s.pennant ? 'Pennant! A banner goes up on the wall.' : `Season over: ${ord(s.place)} place.`}</p><div class="table">${table}</div>` : ''}${(s.story || []).length ? `<div class="story"><small>WHAT YOUR FIELD DID TONIGHT</small>${s.story.map((x) => `<p class="${x.good ? 'ok' : x.good === false ? 'no' : 'held'}">${esc(x.text)}</p>`).join('')}</div>` : ''}<div class="ledger">${s.rows.map(row).join('')}<div class="total"><span>Today</span><b>${gem}${s.total}</b></div></div>${nextLine}<div class="actions"><button class="enamel enamel--quiet" id="postcard" type="button">Postcard</button><button class="enamel" id="next-day" type="button">Next morning</button></div>`;
+      // the season's end and the postseason: a top-two finish earns a home series; the series ends in a title or a winter
+      const p = s.post, series = p && p.g ? `Series ${p.w}–${p.l}` : '', opens = (s.seasonOver && !p) || (p && p.over);
+      const nx = s.next, news = opens ? seasonNews(s.season + 1) : null, nextLine = `<div class="nextcard"><small>${opens ? `SEASON ${s.season + 1} OPENS` : nx.post ? `POSTSEASON · GAME ${nx.post} OF 3` : 'TOMORROW'} · VS ${esc(nx.opp.short.toUpperCase())} · GATES ${clockText(nx.gate, true)}</small><b>${nx.event ? esc(EVENTS[nx.event].name) : 'A plain night'}</b><p>${esc(nx.event ? nx.text : `The ${nx.opp.name} are in town.`)}${HERO[nx.hero] ? ` ${esc(HERO[nx.hero])}` : ''}${weighs(nx)}</p>${news ? `<p class="news">${esc(news)}</p>` : ''}</div>`;
+      const end = p && p.g ? (p.over ? `<p class="pennant">${p.w > p.l ? `Champions! The Clovers take the series ${p.w}–${p.l}. A banner with a gold star goes up on the right-field wall.` : `The ${esc(p.opp.short)} take the series ${p.l}–${p.w}. Season over, and a good one.`}</p>` : '')
+        : s.seasonOver ? `<p class="pennant">${s.pennant ? 'Pennant! A banner goes up on the wall.' : `Season over: ${ord(s.place)} place.`}${p ? ` Top two: a home series against the ${esc(p.opp.short)}, best of three.` : ''}</p><div class="table">${table}</div>` : '';
+      sum.innerHTML = `<small>${p && p.g ? `POSTSEASON · GAME ${p.g} · ${series.toUpperCase()}` : `SEASON ${s.season} · GAME ${s.game} OF ${SEASON_GAMES}`}</small><h2>${s.win ? 'Clovers win' : `${esc(s.opp.short)} win`}</h2><p class="score">Clovers ${s.home}, ${esc(s.opp.short)} ${s.away} · ${p && p.g ? series : `${s.record.w}–${s.record.l}, ${ord(s.place)} of 6`}</p>${end}${(s.story || []).length ? `<div class="story"><small>WHAT YOUR FIELD DID TONIGHT</small>${s.story.map((x) => `<p class="${x.good ? 'ok' : x.good === false ? 'no' : 'held'}">${esc(x.text)}</p>`).join('')}</div>` : ''}<div class="ledger">${s.rows.map(row).join('')}<div class="total"><span>Today</span><b>${gem}${s.total}</b></div></div>${nextLine}<div class="actions"><button class="enamel enamel--quiet" id="postcard" type="button">Postcard</button><button class="enamel" id="next-day" type="button">Next morning</button></div>`;
       sum.hidden = false; requestAnimationFrame(() => { sum.dataset.ready = '1'; });
     } else { sum.hidden = true; delete sum.dataset.ready; }
     this.game.reframe();

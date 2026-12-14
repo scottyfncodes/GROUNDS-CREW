@@ -86,9 +86,10 @@ export function patternLay(areaKey, pattern, W, design = null) {
 
 /**
  * The crew's route for an area in a pattern. `need` (finishing an outfield you started) narrows it to grass still long
- * ({ long }), the drawing's squares not yet traced ({ untraced }), and lays the lanes your way round ({ flip }).
+ * ({ long }), the drawing's squares not yet traced ({ untraced }), and lays the lanes your way round ({ flip }). `half` (1 or
+ * 2) is one direction of a two-way cut alone, for a cut split between two mowers.
  */
-export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null, need = null) {
+export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null, need = null, half = 0) {
   let segs = [];
   const layAt = patternLay(areaKey, pattern, W, design), long = need ? need.long : () => true, mark = (list, only = !!need) => list.map((sg) => ({ ...sg, flip: need ? need.flip : false, only }));
   if (areaKey === 'foul') {
@@ -105,6 +106,8 @@ export function mowRoute(areaKey, pattern, W, from = NAV.gateIn, design = null, 
   } else {
     // a crossing pattern's second set of passes crosses everything, yours included
     const dirs = PATTERN_DIRS[pattern] || PATTERN_DIRS.classic, inArea = (x, y) => areaAt(x, y) === areaKey;
+    // `half`: one direction of a two-way cut, over all of it, laid as a crossing pass (the other mower has the other direction)
+    if (half && dirs[half - 1]) return { segs: link(mark(lanePass(inArea, dirs[half - 1], W, 2, from))), layAt };
     dirs.forEach((d, n) => { segs = segs.concat(mark(lanePass(n ? inArea : (x, y) => inArea(x, y) && long(x, y), d, W, n + 1, segs.length ? segs[segs.length - 1].b : from), !!need && !n)); });
   }
   return { segs: link(segs), layAt };

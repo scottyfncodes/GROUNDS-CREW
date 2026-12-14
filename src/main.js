@@ -9,7 +9,7 @@ import { Renderer } from './render.js';
 import { Sound } from './audio.js';
 import { UI } from './ui.js';
 import { bindInput } from './input.js';
-import { loadSave, writeSave, clearSave, loadSettings, writeSettings } from './save.js';
+import { loadSave, writeSave, clearSave, loadSettings, writeSettings, migrate, encodeCode, decodeCode } from './save.js';
 
 const errorBox = document.getElementById('error');
 const fail = (msg) => { errorBox.textContent = `Something went wrong: ${msg}. Reloading usually fixes it.`; errorBox.hidden = false; };
@@ -24,6 +24,7 @@ function boot() {
     if (type === 'gates' && data && data.auto) { r.reset(); game.ui.toast(`${clockText(sim.gate, true)}. The gates are open.`); }
     else if (type === 'gates' && data && data.early >= 30 && sim.earlyPay()) game.ui.toast(`Opened early on a ready field: +${sim.earlyPay()}`);
     else if (type === 'between') { r.reset(); game.ui.toast(`${data.win ? 'Won' : 'Lost'} the exhibition. ${clockText(sim.gate, true)} for game two.`); }
+    else if (type === 'split') game.ui.toast(`${data.pattern === 'checker' ? 'Checkerboard' : 'Diamonds'} done: you one way, ${data.worker ? data.worker.name : 'the crew'} the other.`);
     else if (type === 'photo') game.ui.toast(data.ok ? 'Team photo: the outfield looks a picture.' : 'Team photo at 2. The outfield was not ready.'); });
   game.sound = new Sound(game.settings);
   const saved = loadSave(); let restored = false;
@@ -52,12 +53,19 @@ function boot() {
   game.setDirector = (on) => { game.settings.director = on; r.director = on; r.userMoved = false; r.follow = null; if (!on) r.to = { ...r.home }; writeSettings(game.settings); };
   game.setSteer = (v) => { game.settings.steer = v === 'on' ? 'on' : 'under'; writeSettings(game.settings); };
   game.setMuted = (m) => { game.settings.muted = m; game.sound.applyVolume(); writeSettings(game.settings); };
-  game.save = () => { if (sim.mode === 'title' && !restored) return; writeSave(sim.toSave()); game.saveT = 0; };
+  game.save = () => { if ((sim.mode === 'title' && !restored) || game.importing) return; writeSave(sim.toSave()); game.saveT = 0; };
   game.saveSoon = () => { game.saveT = Math.max(game.saveT, 19.2); };
   game.openGates = () => { r.reset(); sim.openGates(); game.paused = false; };
   game.skipGame = () => { if (sim.gameday) sim.gameday.skip(); };
   game.nextDay = () => { sim.nextDay(); game.speed = 1; r.reset(); r.walkers.length = 0; game.save(); ui.showCard(); };
   game.resetProgress = () => { clearSave(); location.reload(); };
+  /** A save code for this morning's park, and loading one: checked by loading it into a park of its own first. */
+  game.exportCode = () => encodeCode(sim.codeState());
+  game.importCode = async (text) => {
+    const d = await decodeCode(text); if (!d) return { ok: false, reason: 'That doesn\'t look like a park code.' };
+    try { const fresh = new Surface(null); fresh.initWorn(Math.floor(d.park.seed) || 1); const doc = migrate({ v: d.v, at: Date.now(), game: { ...d.park, field: fresh.serialize() } }); if (!doc) throw new Error('old');
+      new Sim(new Surface(null)).fromSave(doc.game); game.importing = true; if (!writeSave(doc.game)) return { ok: false, reason: 'Could not save it on this device.' }; location.reload(); return { ok: true }; }
+    catch { return { ok: false, reason: 'That code could not be read.' }; } };
 
   /** A tap on the world: a groundskeeper first, then whatever part of the field is under the finger. */
   game.tap = (px, py) => {
@@ -80,7 +88,7 @@ function boot() {
   game.drive = (guide) => { const res = sim.startDrive(guide); if (!res.ok) { ui.toast(res.reason); return false; } ui.close(); game.speed = 1; game.paused = false; r.driveZ = 1; r.driveOff = [0, 0]; r.follow = null; game.sound.unlock(); return true; };
   game.park = () => { if (sim.parkDrive()) { r.finger = null; game.saveSoon(); } };
   // arrow keys or WASD on a desktop: up drives, left and right steer, down slows you to a stop
-  const keys = new Set(); addEventListener('keydown', (e) => { if (!driving() || e.target.tagName === 'INPUT') return; const k = e.key.toLowerCase(); const map = { arrowup: 'u', w: 'u', arrowdown: 'd', s: 'd', arrowleft: 'l', a: 'l', arrowright: 'r', d: 'r' }; if (map[k]) { keys.add(map[k]); e.preventDefault(); e.stopPropagation(); } }, true);
+  const keys = new Set(); addEventListener('keydown', (e) => { if (!driving() || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; const k = e.key.toLowerCase(); const map = { arrowup: 'u', w: 'u', arrowdown: 'd', s: 'd', arrowleft: 'l', a: 'l', arrowright: 'r', d: 'r' }; if (map[k]) { keys.add(map[k]); e.preventDefault(); e.stopPropagation(); } }, true);
   addEventListener('keyup', (e) => { const k = e.key.toLowerCase(), map = { arrowup: 'u', w: 'u', arrowdown: 'd', s: 'd', arrowleft: 'l', a: 'l', arrowright: 'r', d: 'r' }; if (map[k]) keys.delete(map[k]); }); addEventListener('blur', () => keys.clear());
   // Steering under the mower (the default on a touch screen): the thumb works a stick whose centre sits a little below the
   // mower, so it never covers the mower or the line ahead. On the mower: the finger is where you want to go.

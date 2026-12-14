@@ -4,7 +4,7 @@
 // putters and revs, a rake that scrapes in strokes, a crowd that murmurs and roars. Nothing plays before the
 // first touch, and the game is complete with the sound off.
 
-import { ST } from './sim.js';
+import { ST, isRider } from './sim.js';
 import { FEEL } from './config.js';
 
 const FILES = { click: 'click', footstep: 'footstep', thud: 'thud', forest: 'ambience_forest', wind: 'ambience_wind', town: 'ambience_neighbourhood' };
@@ -135,7 +135,7 @@ export class Sound {
     if (!this.ctx || this.ctx.state !== 'running') return;
     let mow = 0, reel = 0, scrape = 0, chalk = 0, steps = 0, drag = 0;
     if (!paused) for (const w of sim.workers) { const working = w.state === ST.WORKING && w.working;
-      if (w.equip === 'rider' && (w.moving || w.state === ST.FINISHING)) mow = Math.max(mow, working ? 1 : 0.55); if (w.equip === 'push' && working) reel = 1; if (w.equip === 'rake' && working) scrape = 1; if (w.equip === 'mat' && working) drag = 1; if (w.equip === 'chalker' && working) chalk = 1; if (w.moving && w.equip !== 'rider') steps++; }
+      if (isRider(w.equip) && (w.moving || w.state === ST.FINISHING)) mow = Math.max(mow, working ? 1 : 0.55); if (w.equip === 'push' && working) reel = 1; if (w.equip === 'rake' && working) scrape = 1; if (w.equip === 'mat' && working) drag = 1; if (w.equip === 'chalker' && working) chalk = 1; if (w.moving && !isRider(w.equip)) steps++; }
     const now = this.ctx.currentTime, e = this.loops.engine, dv = !paused && sim.drive;
     // your own mower: pitch follows the road speed, the engine leans into it under throttle and bogs a little in long grass
     let blade = 0; if (dv) { const sp = Math.min(1, Math.abs(dv.v) / FEEL.DRIVE_MAX), thr = dv.input ? 1 : 0; this._set('engine', 0.2 + sp * 0.08 + thr * 0.03, 0.12); if (e) e.s.playbackRate.setTargetAtTime(0.78 + sp * 0.6 - dv.load * 0.09 + Math.sin(now * 2.7) * 0.012, now, 0.12);

@@ -122,21 +122,45 @@ export const BLIMP = [0, 0, 15, 30];   // bucks for one, two and three stars
  * stripes: lines truer than WOBBLY lift the reading by STRIPE per point of trueness above it (times your share of the cut),
  * and lines under WOBBLY cap the night at two stars, however good the rest is.
  */
-export const STARS = { THREE: 0.975, DRAWING: 0.95, TWO: 0.85, NEGLECT: 0.7, WOBBLY: 0.85, TRUE: 0.9, STRIPE: 0.25, HAND: 0.5 };
+export const STARS = { THREE: 0.975, DRAWING: 0.95, TWO: 0.85, NEGLECT: 0.7, WOBBLY: 0.85, TRUE: 0.9, STRIPE: 0.25, HAND: 0.5, SPLIT: 0.75 };   // SPLIT: your direction of a two-way cut shared with the crew covers this much
 export const HAND_BONUS = 40;          // the most your stripes add to craftsmanship (lines 95% true, all of the cut); a wobbly cut takes some away
 export const PAY = { 'mow:outfield': 40, 'mow:infield': 15, 'mow:foul': 20, 'drag:skin': 25, 'rake:mound': 10, 'chalk:lines': 20, 'water:grass': 15, gate: 30, craft: 90, craftFrom: 0.7 };   // craftsmanship: nothing at a 70% field, the full 90 at 100%
 export const LIGHT_WORK = 0.4;          // a job with little to do (a touch-up) pays at least this share of the full rate
 
+/**
+ * The shed and the park: the long arc. Prices climb so there is always something to save for across at least three seasons
+ * (docs/audit/phase-4.md has the ladder and the measured curve). `needs` is bought first; `who` is the groundskeeper a
+ * training is for. Park tiers (`kind: 'park'`) add seats: a bigger crowd and a bigger gate.
+ */
 export const UPGRADES = [
-  { id: 'mower', kind: 'equipment', name: 'Better Mower', cost: 300, blurb: 'A green pro rider. Cuts half again as fast: a Checkerboard or Diamonds outfield fits in a day.' },
-  { id: 'mat', kind: 'equipment', name: 'Pro Drag Mat', cost: 220, blurb: 'A wide steel mat. Faster, smoother infield.' },
-  { id: 'patterns', kind: 'equipment', name: 'Pattern Book', cost: 180, blurb: 'Two new cuts: Diamonds, and Fan Arcs for the outfield.' },
-  { id: 'crew3', kind: 'equipment', name: 'Hire Pearl', cost: 450, blurb: 'A third pair of hands, straw hat included.' },
   { id: 'bunting', kind: 'ballpark', name: 'Bunting', cost: 140, blurb: 'Red, cream and navy along the grandstand. +10 at the gate.' },
   { id: 'flowers', kind: 'ballpark', name: 'Flower beds', cost: 160, blurb: 'Beds by the gates, the shed and the scoreboard. +10 at the gate.' },
+  { id: 'patterns', kind: 'equipment', name: 'Pattern Book', cost: 180, blurb: 'Two new cuts: Diamonds, and Fan Arcs for the outfield.' },
+  { id: 'mat', kind: 'equipment', name: 'Pro Drag Mat', cost: 220, blurb: 'A wide steel mat. Faster, smoother infield.' },
   { id: 'ivy', kind: 'ballpark', name: 'Outfield ivy', cost: 260, blurb: 'Ivy on the outfield wall, the old-fashioned way. +15 at the gate.' },
+  { id: 'tarp', kind: 'equipment', name: 'Infield tarp', cost: 300, blurb: 'Pulled over the dirt when rain is coming. A wet night no longer soaks the infield.' },
+  { id: 'mower', kind: 'equipment', name: 'Better Mower', cost: 650, blurb: 'A green pro rider, half again as fast. The old red one stays: two mowers, and a Checkerboard split between you and the crew.' },
+  { id: 'crew3', kind: 'crew', name: 'Hire Pearl', cost: 1000, blurb: 'A third pair of hands, straw hat included. Lines are Pearl\'s specialty.' },
+  { id: 'sprinklers', kind: 'equipment', name: 'Sprinkler system', cost: 450, blurb: 'Heads set in the grass. A heat wave waters itself, and nobody drags the hose.' },
+  { id: 'liner', kind: 'equipment', name: 'Line machine', cost: 600, blurb: 'A wheeled line painter. Chalking takes half the time.' },
+  { id: 'train-gus', kind: 'crew', who: 'gus', name: 'Training: Gus', cost: 350, blurb: 'A course in the old ways. Gus mows 15% faster.' },
+  { id: 'train-frankie', kind: 'crew', who: 'frankie', name: 'Training: Frankie', cost: 350, blurb: 'Reading the dirt. Frankie drags the infield 15% faster.' },
+  { id: 'train-pearl', kind: 'crew', who: 'pearl', needs: 'crew3', name: 'Training: Pearl', cost: 350, blurb: 'String, nails and patience. Pearl lines and rakes 15% faster.' },
+  { id: 'bleachers', kind: 'park', name: 'Outfield bleachers', cost: 1500, blurb: 'Plank seats behind the outfield wall: 600 more fans. +20 at the gate.' },
+  { id: 'scoreboard', kind: 'park', needs: 'bleachers', name: 'Video scoreboard', cost: 2000, blurb: 'A bigger board with a screen. The crowd stays louder. +30 at the gate.' },
+  { id: 'master-gus', kind: 'crew', who: 'gus', needs: 'train-gus', name: 'Mastery: Gus', cost: 700, blurb: 'Gus mows another 15% faster, and teaches the others his stripes.' },
+  { id: 'master-frankie', kind: 'crew', who: 'frankie', needs: 'train-frankie', name: 'Mastery: Frankie', cost: 700, blurb: 'Frankie drags another 15% faster: the whole skin without lifting the mat.' },
+  { id: 'master-pearl', kind: 'crew', who: 'pearl', needs: 'train-pearl', name: 'Mastery: Pearl', cost: 700, blurb: 'Pearl lines and rakes another 15% faster. The umpires notice.' },
+  { id: 'upperdeck', kind: 'park', needs: 'scoreboard', name: 'Upper deck', cost: 3500, blurb: 'A second deck over the grandstand: 1,500 more fans. +50 at the gate.' },
 ];
 export const CHARM = { bunting: 10, flowers: 10, ivy: 15 };
+/** The park's tiers: fans in the stands (the gate row says so) and what each adds at the gate. */
+export const TIERS = { base: 1200, bleachers: { fans: 600, gate: 20 }, scoreboard: { fans: 300, gate: 30 }, upperdeck: { fans: 1500, gate: 50 } };
+/** Each groundskeeper's specialty: the gear they work faster with, BASE untrained, plus STEP for training and again for mastery. */
+export const SKILL = { BASE: 0.1, STEP: 0.15, gear: { mow: ['rider', 'rider2', 'push'], drag: ['mat'], lines: ['chalker', 'rake'] } };
+export const LINER_MULT = 2;           // the line machine: chalk at twice the pace
+/** Later seasons pay more for a card met: a quarter more each season, up to half again. */
+export const SEASON_BONUS = { STEP: 0.25, MAX: 1.5 };
 
 export const SEASON_GAMES = 12;
 export const OPPONENTS = [
@@ -146,6 +170,20 @@ export const OPPONENTS = [
   { id: 'owls', name: 'Pine Hollow Owls', short: 'Owls', color: '#5a4a7a' },
   { id: 'foxes', name: 'Ashford Foxes', short: 'Foxes', color: '#c4602a' },
 ];
+/** New clubs: each joins the league in its season (taking a place from `replaces`) as that season's rival. */
+export const NEWCOMERS = [
+  { id: 'rams', name: 'Stonebridge Rams', short: 'Rams', color: PAL.brickRed, joins: 2, replaces: 'otters' },
+  { id: 'comets', name: 'Capital City Comets', short: 'Comets', color: PAL.fadedNavy, joins: 3, replaces: 'millers' },
+];
+/** Each season's rival (then round again): the rivalry night and the finale are against them. */
+export const RIVALS = ['foxes', 'rams', 'comets'];
+/**
+ * The league: a club wins BASE of its games, SPREAD more for each place up the table, and every club's chance rises by STEP a
+ * season (up to MAX); the rival plays like the best club plus RIVAL. The Clovers' own chance at home falls by HOME a season for
+ * two seasons, and by POST against a postseason opponent (a kept field still decides most of it). TOP: a top-two finish earns
+ * a best-of-three home series (WINS to take it).
+ */
+export const LEAGUE = { BASE: 0.38, SPREAD: 0.05, STEP: 0.03, MAX: 0.09, RIVAL: 0.05, HOME: 0.04, POST: 0.06, TOP: 2, WINS: 2 };
 /**
  * The day's card: something about tonight that makes a choice matter. Bonuses are paid at the gate. `gate` moves the
  * gates (minutes after midnight); `hero` is the job worth doing with your own hands today: the full cut, a quick touch-up
@@ -155,7 +193,7 @@ export const OPPONENTS = [
 export const EVENTS = {
   art: { name: 'Draw for the blimp', bonus: 40, hero: 'trace', x2: ['outfield'], low: 'lines' },
   // a two-way cut (checkerboard, diamonds) keeps the crew on the rider most of the day, so the manager pays for the showpiece
-  pattern: { name: 'Special request', bonus: 40, bigBonus: 100, hero: 'full', bigHero: 'crew', x2: ['outfield'], low: 'mound' },
+  pattern: { name: 'Special request', bonus: 40, bigBonus: 120, hero: 'full', bigHero: 'split', x2: ['outfield'], low: 'mound' },
   scout: { name: 'Scout in the stands', bonus: 0, x2: ['skin', 'infield'], low: 'foul' },
   rain: { name: 'Rain overnight', bonus: 30, x2: ['skin'], low: 'lines' },
   kids: { name: "Kids' Day", bonus: 30, x2: ['lines'], low: 'mound' },
@@ -171,6 +209,12 @@ export const EVENTS = {
   band: { name: 'Marching band', bonus: 30, x2: ['foul', 'lines'], low: 'mound' },
   early: { name: 'Early gates', bonus: 20, gate: 16 * 60, x2: ['foul', 'lines'], low: 'mound' },
   ace: { name: 'Ace on the mound', bonus: 20, at: 15 * 60, x2: ['mound'], low: 'lines' },
+  // season two's new nights, then season three's
+  derby: { name: 'Home Run Derby', bonus: 40, x2: ['outfield', 'lines'], low: 'mound', from: 2 },
+  oldtimers: { name: "Old-timers' Day", bonus: 40, hero: 'full', x2: ['outfield', 'infield'], low: 'skin', from: 2 },
+  allstar: { name: 'All-Star scouts', bonus: 60, x2: ['skin', 'mound'], low: 'foul', from: 3 },
+  // the postseason: a best-of-three home series for a top-two finish, a full house every night
+  playoff: { name: 'Postseason', bonus: 50, x2: ['outfield', 'skin'], low: null },
 };
 
 /**
@@ -203,4 +247,4 @@ export const PATTERNS = [
 export const REQUESTABLE = ['classic', 'diagonal'];   // a special request only asks for a cut that fits in a day (a checkerboard is two full cuts)
 
 export const SAVE_KEY = 'grounds-crew-save';
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
