@@ -75,3 +75,18 @@ export function pickPlays(f, rng, n = P.COUNT[0] + Math.floor(rng() * (P.COUNT[1
   return [out[0], ...rest].slice(0, n);
 }
 export const playOf = (id) => BOOK[id];
+
+/** The summary's line for a job skipped today that cost nothing: the part is between BAD and HELD, so it made no play. */
+export const HELD_LINE = {
+  outfield: 'The outfield could have used a cut. It held up: nothing died in the grass tonight.',
+  infield: 'The infield grass could have used a cut. It held up: nothing died in it tonight.',
+  foul: 'The foul grass could have used a cut. Nothing landed in it tonight.',
+  skin: 'The dirt could have used a drag. It held up: no bad hops tonight.',
+  mound: 'The mound could have used a rake. It held: no slips tonight.',
+  lines: 'The chalk could have used a fresh coat. No close calls on the lines tonight.',
+};
+/** The worst-kept part that was skipped but held up (BAD to HELD), or null. `areas` includes `lines`. */
+export function heldPart(areas) {
+  const held = Object.keys(HELD_LINE).filter((a) => areas[a] >= P.BAD && areas[a] < P.HELD).sort((a, b) => areas[a] - areas[b]);
+  return held[0] || null;
+}

@@ -3,7 +3,7 @@
 
 import { FIELDERS, DUGOUT, FIRST, SECOND, THIRD, HOME, MOUND, dist } from './geometry.js';
 import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT } from './config.js';
-import { pickPlays, playOf } from './plays.js';
+import { pickPlays, playOf, heldPart, HELD_LINE } from './plays.js';
 import { mulberry } from './rng.js';
 
 const BASES = [HOME, FIRST, SECOND, THIRD];
@@ -34,7 +34,11 @@ export class GameDay {
     this.homeAt = spread(home); this.awayAt = spread(away - runs);   // the visitors' other runs come in between the plays too
     // the lines for the summary: what the field did tonight, tied to the jobs (the part left first)
     const tied = book.filter((p) => p.story), order = [...tied.filter((p) => !p.good), ...tied.filter((p) => p.good && (this.card.x2 || []).includes(p.area)), ...tied.filter((p) => p.good)];
-    this.story = [...new Set(order)].slice(0, 3).map((p) => ({ good: p.good, area: p.area, text: p.story(show) }));
+    this.story = [...new Set(order)].map((p) => ({ good: p.good, area: p.area, text: p.story(show) }));
+    // a job skipped that cost nothing still gets its line, so the summary always names the part you left
+    const held = !this.story.some((x) => !x.good) && heldPart({ ...c.areas, lines: c.lines });
+    if (held) this.story.unshift({ good: null, area: held, text: HELD_LINE[held] });
+    this.story = this.story.slice(0, 3);
     // what the game does to the field, decided with the rest of the evening: it shapes tomorrow morning's wear
     const count = (fn) => book.filter(fn).length;
     this.night = { runs: home + away, hits: count((p) => p.anim === 'hit') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count((p) => p.anim === 'hit' && p.bases >= 2) + Math.floor(this.rng() * 3), ks: count((p) => p.anim === 'k' || p.anim === 'linefoul') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };

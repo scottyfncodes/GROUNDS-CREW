@@ -183,7 +183,7 @@ export const NIGHT = {
 };
 
 /** The night's plays (src/plays.js): a part of the field at GOOD or better makes its good play, one left under BAD its bad one. */
-export const PLAYS_NIGHT = { GOOD: 0.95, BAD: 0.8, COUNT: [5, 6], FIRST_GAME: 3, BAD_MAX: 3 };
+export const PLAYS_NIGHT = { GOOD: 0.95, BAD: 0.8, HELD: 0.9, COUNT: [5, 6], FIRST_GAME: 3, BAD_MAX: 3 };   // HELD: a part between BAD and this was skipped today, but held up
 
 export const PATTERNS = [
   { id: 'classic', name: 'Classic Stripes' },

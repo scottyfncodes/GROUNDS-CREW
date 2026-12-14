@@ -83,7 +83,8 @@ nobody dragged, a strikeout off a freshly raked mound or a wild pitch from a pit
 settled by fresh chalk or argued over on faded chalk. A part left undone costs a run. Each night plays five or six of
 them (`src/plays.js`), picked up front from the seed and the field at the gates, so skipping the game pays exactly what
 watching it does. The captions call out your stripes, your drawing or the pattern you cut, and the summary's "What your
-field did tonight" ties two or three of the plays to the jobs done and left.
+field did tonight" ties two or three of the plays to the jobs done and left. A job skipped that held up
+makes no play, but the summary still names it.
 
 The blimp gives two stars to a good ordinary night and three to a night worth remembering: a showpiece (true lines cut
 by hand, a drawing, a checkerboard or diamonds) on a near-perfect field. How good the field looks raises the Clovers'

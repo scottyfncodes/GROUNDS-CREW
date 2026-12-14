@@ -498,7 +498,7 @@ test('drawing day: driving the drawing in pays more than skipping it, and never 
   assert.ok(drawn.total > skipped.total && drawn.stars >= skipped.stars, `drawing ${drawn.total} (${drawn.stars}★), skipping ${skipped.total} (${skipped.stars}★)`);
 });
 
-import { PLAY_BOOK, pickPlays, playOf } from '../src/plays.js';
+import { PLAY_BOOK, pickPlays, playOf, heldPart } from '../src/plays.js';
 import { PLAYS_NIGHT } from '../src/config.js';
 const spoil = (surface, id) => { for (let q = 0; q < surface.area.length; q++) if (surface.area[q] === id) { surface.rough[q] = 255; surface.scuff[q] = 255; } surface._mark(0, 0, 1239, 1039); };
 
@@ -522,6 +522,17 @@ test('the night reacts to the field: a part left costs a run, gets its play and 
   // the evening is decided up front: watching it to the end gives the same plays and score as skipping it
   const watch = (() => { const { sim, surface } = fresh(); sim.day = 3; sim.card = tonight(sim.seed, 3); surface.finishAll(); spoil(surface, AR.skin.id); sim.refresh(); sim.openGates(); const gd = sim.gameday; let k = 0; while (sim.mode === 'gameday' && k++ < 60000) sim.step(FEEL.SIM_DT); return { plays: gd.plays, fin: { home: sim.summary.home, away: sim.summary.away }, total: sim.summary.total }; })();
   assert.deepEqual(watch.plays, left.plays); assert.deepEqual(watch.fin, left.fin); assert.equal(watch.total, left.s.total);
+});
+
+test('a job skipped that held up makes no play, but the summary still names it', () => {
+  const { sim, surface } = fresh(); sim.day = 3; sim.card = tonight(sim.seed, 3); surface.finishAll();
+  let n = 0; for (let q = 0; q < surface.area.length; q++) if (surface.area[q] === AR.skin.id && n++ % 7 === 0) { surface.rough[q] = 255; surface.scuff[q] = 255; }   // about a seventh of the dirt
+  surface._mark(0, 0, 1239, 1039); const skin = sim.refresh() && sim.cond.areas.skin;
+  assert.ok(skin >= PLAYS_NIGHT.BAD && skin < PLAYS_NIGHT.HELD, `dirt at ${skin}`);
+  sim.openGates(); const gd = sim.gameday;
+  assert.ok(gd.plays.every((id) => playOf(id).area !== 'skin'), 'middling dirt makes no play');
+  assert.equal(gd.story[0].good, null); assert.equal(gd.story[0].area, 'skin'); assert.match(gd.story[0].text, /drag/);
+  assert.equal(heldPart({ outfield: 1, infield: 0.85, foul: 0.92, skin: 0.6, mound: 1, lines: 0.88 }), 'infield', 'the worst part that held, not one that failed or was just cut');
 });
 
 test('Gus gives advice only when asked: which jobs first and which to leave, in his words', () => {
