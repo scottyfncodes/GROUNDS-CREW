@@ -196,8 +196,9 @@ test('a stripe is judged on how straight and how true it runs', () => {
 });
 
 test('a hand-cut outfield pays, names its pattern, adds its stripes to craftsmanship and earns three stars; the crew\'s cut does not', () => {
-  const { sim, surface } = fresh(); sim.startDrive('classic'); handCutOutfield(sim, surface);
-  assert.ok(sim.cond.areas.outfield >= 0.97, `outfield ${sim.cond.areas.outfield}`); assert.equal(sim.paid['mow:outfield'], true); assert.equal(sim.bucks, 40);
+  const { sim, surface, events } = fresh(); sim.startDrive('classic'); handCutOutfield(sim, surface);
+  assert.ok(sim.cond.areas.outfield >= 0.97, `outfield ${sim.cond.areas.outfield}`); assert.equal(sim.paid['mow:outfield'], true);
+  assert.equal(events.find((e) => e[0] === 'jobdone')[1].pay, 40); assert.equal(sim.bucks, 40 + sim.tips + events.filter((e) => e[0] === 'find').reduce((n, e) => n + e[1].pay, 0), 'the job, the tips and the finds, and nothing else');
   const h = sim.handReport(); assert.ok(h.share > 0.9 && h.trueness >= 0.85 && h.bonus >= 25, JSON.stringify(h));
   sim.parkDrive(); assert.equal(sim.patternDone.outfield, 'classic'); assert.equal(sim.outfieldBy, 'You'); assert.match(sim.outfieldLook(), /cut by hand/);
   // true stripes are rolled flat, so the hand-cut outfield shows more light-and-dark than the crew's
@@ -810,4 +811,77 @@ test('the drawing table in the shed: cosmetic only, in order, enough to buy thro
   // a two-tone drawing on a table without the cross-cut comes in as one tone
   s2.setDesign(DZ.stamp('wave'), 'W'); s2.gallery.push({ n: 'Two', d: DZ.packDesign(DZ.stamp('sunburst')) }); s2.loadDesign(2); assert.equal(DZ.hasCross(s2.design), false); assert.equal(DZ.countCells(s2.design), DZ.countCells(DZ.stamp('sunburst')));
   s2.setFrame('gold'); assert.equal(s2.frame, null, 'only a frame you own');
+});
+
+// ---- hands-on jobs, the groove, the lost and found, the stretch ------------------------------------------------------
+
+import { TOOL_OF, HAND_PACE } from '../src/hand.js';
+import { Groove, GROOVE, TIP_CAP, STRETCH, verseBeats } from '../src/song.js';
+import { FINDS, SETS, FIND_PAY, SPOTS_A_DAY, INK, dealFinds, setDone } from '../src/finds.js';
+import { GW, GH } from '../src/geometry.js';
+
+/** Works a hand tool the way a person does: picks undone ground near by, more or less ahead, and goes there before looking up again. */
+function workByHand(sim, key, max = 200) {
+  const S = sim.surface, d = sim.drive, id = AREAS[d.area].id, chalk = d.area === 'lines', grass = id <= 3, un = (q) => (chalk ? S.chalkM[q] && S.chalk[q] < 200 : S.area[q] === id && (grass ? S.rough[q] > 60 : S.scuff[q] > 40)); let T = null, t = 0;
+  while (sim.drive === d && d.phase !== 'home' && t < max) {
+    if (d.phase === 'drive' && (!T || !un(T[2]) || Math.hypot(T[0] - d.x, T[1] - d.y) < 4)) { let bd = 1e9; T = null; const [hx, hy] = d.boss.heading; for (let j = 0; j < GH; j += 5) for (let i = 0; i < GW; i += 5) { const q = j * GW + i; if (!un(q)) continue; const x = wx(i), y = wy(j), dx = x - d.x, dy = y - d.y, L = Math.hypot(dx, dy) + 0.01, c = L * (1.6 - (dx * hx + dy * hy) / L); if ((L > 6 || chalk) && c < bd) { bd = c; T = [x, y, q]; } } }
+    if (T) { const L = Math.hypot(T[0] - d.x, T[1] - d.y) || 1; d.steer([d.x + (T[0] - d.x) / L * 40, d.y + (T[1] - d.y) / L * 40]); } sim.step(FEEL.SIM_DT); t += FEEL.SIM_DT; }
+  return t;
+}
+
+test('every field job but the watering can be done by hand: it finishes, pays its price once, and beats the crew to it', () => {
+  for (const key of Object.keys(TOOL_OF)) {
+    const { sim, events } = fresh(); const area = JOBS[key].area; assert.ok(sim.startHand(key).ok, key); assert.equal(sim.nextUp().you, null, 'your hands are full');
+    until(sim, () => sim.drive.phase === 'drive', 60); const t = workByHand(sim, key); assert.ok(sim.refresh().areas[area] >= 0.97, `${key}: ${sim.cond.areas[area]} after ${t.toFixed(0)}s`);
+    const done = events.filter((e) => e[0] === 'jobdone'); assert.equal(done.length, 1, key); assert.equal(done[0][1].pay, PAY[key]); assert.equal(sim.paid[key], true);
+    until(sim, () => !sim.drive, 60); assert.equal(sim.drive, null); assert.ok(Object.values(sim.equip).every((v) => !v), `${key}: tool back on its hook`);
+    const crew = fresh().sim; crew.assign('gus', key); const tc = until(crew, () => !crew.jobs[key]); assert.ok(t < tc, `${key}: you ${t.toFixed(0)}s, crew ${tc.toFixed(0)}s`);
+  }
+  assert.ok(HAND_PACE > 1);
+});
+
+test('a tool half way through goes back on its hook, and one asked for while the mower is out waits for it', () => {
+  const { sim } = fresh(); sim.startDrive('classic'); until(sim, () => sim.drive.phase === 'drive', 30);
+  assert.equal(sim.startHand('drag:skin').ok, false, 'not while you are mowing'); sim.parkDrive(); const r = sim.startHand('drag:skin'); assert.ok(r.ok && r.queued); assert.equal(sim.nextTool, 'drag:skin');
+  until(sim, () => sim.drive && sim.drive.tool, 60); assert.equal(sim.drive.key, 'drag:skin'); assert.equal(sim.nextTool, null);
+  until(sim, () => sim.drive.phase === 'drive', 60); sim.parkDrive(); until(sim, () => !sim.drive, 60); assert.equal(sim.equip.mat, null); assert.ok(!sim.paid['drag:skin'], 'unfinished is unpaid');
+  sim.assign('gus', 'drag:skin'); assert.match(sim.handBlocked('drag:skin'), /Gus/); assert.equal(sim.startHand('drag:skin').ok, false);
+});
+
+test('gear held when the gates open is back in the shed the next morning', () => {
+  const { sim } = fresh(); sim.startHand('rake:mound'); until(sim, () => sim.drive.phase === 'drive', 60); sim.assign('gus', 'drag:skin'); run(sim, 5); playOut(sim); sim.nextDay();
+  assert.equal(sim.drive, null); assert.ok(Object.values(sim.equip).every((v) => !v)); assert.ok(sim.workers.every((w) => !w.equip)); assert.ok(sim.startHand('rake:mound').ok);
+});
+
+test('the groove climbs with steady work, waits out a turn, ebbs when you stop, and its tips are capped for the day', () => {
+  const g = new Groove(), dt = FEEL.SIM_DT; for (let t = 0; t < GROOVE.FULL + 2; t += dt) g.step(1, dt); assert.equal(g.level, 3);
+  const v = g.v; for (let t = 0; t < 1.5; t += dt) g.step(0, dt); assert.equal(g.v, v, 'a turn costs nothing'); for (let t = 0; t < GROOVE.EBB + GROOVE.HOLD + 2; t += dt) g.step(0, dt); assert.equal(g.level, 0);
+  const { sim, surface } = fresh(); sim.startDrive('classic'); handCutOutfield(sim, surface); assert.ok(sim.tips > 0 && sim.tips <= TIP_CAP, `tips ${sim.tips}`);
+  const idle = fresh().sim; idle.startDrive('classic'); until(idle, () => idle.drive.phase === 'drive', 30); run(idle, 40); assert.equal(idle.tips, 0, 'standing still earns nothing');
+});
+
+test('finds: twenty-four drawn, four sets of six, dealt alike for the same park, and gone once picked up', () => {
+  assert.equal(FINDS.length, 24); assert.equal(new Set(FINDS.map((f) => f.id)).size, 24); for (const s of SETS) assert.equal(FINDS.filter((f) => f.set === s.id).length, 6);
+  for (const f of FINDS) { assert.equal(f.art.length, 10, f.id); for (const row of f.art) { assert.equal(row.length, 10, f.id); for (const c of row) assert.ok(c === '.' || c === ' ' || INK[c], `${f.id}: ink ${c}`); } }
+  for (let day = 1; day < 40; day++) { const a = dealFinds(1948, day, {}); assert.deepEqual(a, dealFinds(1948, day, {})); assert.equal(a.length, SPOTS_A_DAY); for (const s of a) assert.ok(![RG.OUT, RG.TRACK].includes(region(s.x, s.y)), `day ${day}: ${s.id} at ${s.x},${s.y}`); }
+  const { sim, surface, events } = fresh(); const s = sim.spots[0]; assert.equal(sim.spotShown(s), false, 'hidden in the long grass'); assert.ok(!sim.collect(s), 'cannot take what does not show');
+  surface.finishAll(); sim.refresh(); assert.ok(sim.spotShown(s)); const b = sim.bucks; assert.ok(sim.collect(s)); assert.equal(sim.bucks, b + FIND_PAY.fresh); assert.equal(sim.found[s.id], 1); assert.ok(!sim.collect(s), 'once'); assert.equal(events.filter((e) => e[0] === 'find').length, 1);
+});
+
+test('the last of a set brings its gift for good, through a save; a tampered shelf is swept clean', () => {
+  const { sim, surface } = fresh(); surface.finishAll(); sim.refresh(); const [last, ...rest] = FINDS.filter((f) => f.set === 'grass'); for (const f of rest) sim.found[f.id] = 1; assert.ok(!sim.gift('biscuit'));
+  sim.spots = [{ id: last.id, x: 0, y: 250, got: false }]; const b = sim.bucks; assert.ok(sim.collect(sim.spots[0])); assert.equal(sim.bucks, b + FIND_PAY.fresh + FIND_PAY.set); assert.ok(sim.gift('biscuit') && setDone(sim.found, 'grass'));
+  const save = JSON.parse(JSON.stringify(sim.toSave())), two = fresh().sim; two.fromSave(save); assert.ok(two.gift('biscuit')); assert.deepEqual(two.found, sim.found);
+  save.found = { ...save.found, nonsense: 3, __proto__x: 1, bell: 'lots' }; save.spots = [{ id: 'nope', x: 1, y: 2 }, { id: 'bell', x: 'a', y: 2 }, 7]; save.tips = 1e9; const three = fresh().sim; three.fromSave(save);
+  assert.ok(!('nonsense' in three.found) && !three.found.bell); assert.ok(three.spots.every((s) => FINDS.some((f) => f.id === s.id) || s.id === 'foul')); assert.ok(three.spots.every((s) => Number.isFinite(s.x))); assert.ok(three.tips <= TIP_CAP);
+  const old = JSON.parse(JSON.stringify(sim.toSave())); delete old.found; delete old.spots; delete old.tips; const four = fresh().sim; four.fromSave(old); assert.deepEqual(four.found, {}, 'a park from before the lost and found opens fine');
+});
+
+test('the seventh-inning stretch: sung well it tips, missed it costs nothing, and it never touches the score', () => {
+  const night = (sing) => { const { sim, surface } = fresh(); surface.finishAll(); sim.refresh(); sim.openGates(); const g = sim.gameday; until(sim, () => g.phase === 'stretch' || sim.mode === 'summary', 400); assert.equal(g.phase, 'stretch');
+    const beats = verseBeats(sim.day); assert.ok(beats.length >= 8); let i = 0; while (g.phase === 'stretch') { sim.step(FEEL.SIM_DT); const b = g.stretch.beats[i]; if (sing && b && g.pt >= b.t - 0.01) { assert.equal(g.sing(), 'great'); i++; } }
+    const s = g.stretch; until(sim, () => sim.mode === 'summary', 400); return { sim, s, r: sim.summary }; };
+  const sung = night(true), quiet = night(false); assert.equal(sung.s.hits, sung.s.beats.length); assert.equal(sung.s.tip, STRETCH.TIP); assert.equal(quiet.s.tip, 0);
+  assert.equal(sung.r.total, quiet.r.total + STRETCH.TIP); assert.ok(sung.r.rows.some((x) => /stretch/i.test(x.label))); assert.ok(!quiet.r.rows.some((x) => /stretch/i.test(x.label)));
+  const { sim, surface } = fresh(); surface.finishAll(); sim.refresh(); sim.openGates(); sim.gameday.skip(); assert.equal(sim.summary.total, quiet.r.total, 'skipping is the same as not singing'); assert.deepEqual(sim.summary.result ?? null, quiet.r.result ?? null);
 });

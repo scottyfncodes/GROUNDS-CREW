@@ -1,7 +1,8 @@
 # GROUNDS CREW
 
-A cozy baseball groundskeeping game. You are the head groundskeeper of Cloverfield Park: send a tiny crew to
-mow, drag and chalk the field, watch it change under their tools, then open the gates and see it played on.
+A cozy baseball groundskeeping game. You are the head groundskeeper of Cloverfield Park: mow,
+drag, rake and chalk it with your own hands beside a tiny crew, turn up lost things in the grass, then open the gates
+and see it played on.
 
 Mobile-first (iPhone Safari, portrait), installable as a PWA, works offline after the first visit.
 GROUNDS CREW by HaveAnApp.
@@ -25,6 +26,9 @@ node tools/playtest/perf.mjs     # frame cost on the busiest scenes
 | `src/surface.js` | Field state grids (grass, cut direction, dirt, chalk), the tools that change them, the shader, wear, save packing |
 | `src/routes.js` | Route planning: mower passes for each pattern, drag arcs, rake and chalk paths |
 | `src/sim.js` | Fixed-step simulation: worker state machines, job and equipment ownership, economy, day loop, onboarding |
+| `src/hand.js` | The hand tools you work yourself: drag mat, rake, reel mower, chalker |
+| `src/song.js` | The groove (steady work plays a tune and earns tips) and the seventh-inning stretch |
+| `src/finds.js`, `src/keepsakes.js` | The lost and found: 24 finds, four sets and their gifts; and how they, Biscuit and the lights are drawn |
 | `src/gameday.js` | The evening: crew clears, fans walk in, dusk, towers, crowd, a few scripted plays, fireworks, the day summary |
 | `src/design.js` | Outfield designs: the 8 ft drawing grid in two tones, stamps, lettering, undo, save packing and share codes |
 | `src/postcard.js` | The postcard of the night's field (or the daily blimp's), with the drawing's name and code, shared or saved |

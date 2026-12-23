@@ -3,6 +3,7 @@
 // which is exactly what 1x real time does, so "seconds" below are seconds a player would wait at 1x.
 import { createRequire } from 'node:module'; const { chromium } = createRequire(import.meta.url)('playwright');
 import fs from 'node:fs';
+import { UPGRADES } from '../../src/config.js';
 
 const URL = process.env.URL || 'http://localhost:5173/';
 const DAYS = +(process.env.DAYS || 12);
@@ -26,6 +27,8 @@ let taps = 0; const tap = async (sel) => { taps++; await click(sel); };
 
 if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${SHOTS}/title.png` }); }
 await tap('#start');
+// a new park opens on the mower; this script measures the crew's season, so the mower goes straight back
+await S(() => { const t = window.__game.test; t.drive.park(); t.drive.until(() => !window.__game.drive, 40); });
 const log = []; const t0 = await S(() => window.__game.time);
 let firstStripeAt = null;
 
@@ -35,7 +38,7 @@ for (let d = 1; d <= DAYS; d++) {
   const card = await S(() => window.__game.card); day.card = card.event || 'none';
   // shop first thing in the morning
   const bucks0 = await S(() => window.__game.bucks); day.bucksStart = bucks0; day.bought = [];
-  for (const id of ORDER) { const can = await S((id) => { const s = window.__game.test.game.sim; return !s.upgrades[id] && s.bucks >= ({ crew3: 450, mower: 300, mat: 220, patterns: 180, ivy: 260, flowers: 160, bunting: 140 })[id]; }, id); if (can) { await tap('#tab-shop'); await tap(`[data-act=buy][data-arg=${id}]`); day.bought.push(id); await S(() => window.__game.test.game.ui.close()); } }
+  for (const id of ORDER) { const can = await S(([id, cost]) => { const s = window.__game.test.game.sim; return !s.upgrades[id] && s.bucks >= cost; }, [id, UPGRADES.find((u) => u.id === id).cost]); if (can) { await tap('#tab-shop'); await tap(`[data-act=buy][data-arg=${id}]`); day.bought.push(id); await S(() => window.__game.test.game.ui.close()); } }
   const ds = await S(() => window.__game.time);
   let wait = 0, waitRun = 0, longest = 0, decisions = 0;
   const pri = () => { const base = ['outfield', 'skin', 'lines', 'infield', 'foul', 'mound']; if (card.event === 'rain') return ['skin', ...base.filter((a) => a !== 'skin')]; if (card.event === 'kids') return ['lines', ...base.filter((a) => a !== 'lines')]; return base; };
@@ -59,7 +62,7 @@ for (let d = 1; d <= DAYS; d++) {
   }
   day.dayTime = (await S(() => window.__game.time)) - ds; day.waiting = wait; day.longestWait = longest; day.decisions = decisions;
   const field = await S(() => window.__game.stats.field); day.field = Math.round(field * 100);
-  await tap('#open-gates'); if (await page.locator('[data-act=gates-yes]').count()) await tap('[data-act=gates-yes]');
+  if (await S(() => window.__game.state) === 'day') { await tap('#open-gates'); if (await page.locator('[data-act=gates-yes]').count()) await tap('[data-act=gates-yes]'); }   // else the clock got there first
   const gs = await S(() => window.__game.time); let shotNight = false;
   for (let g = 0; g < 2000; g++) { const m = await S(() => window.__game.state); if (m === 'summary') break; await tick(0.25);
     if (SHOTS && d === 1 && !shotNight) { const ph = await S(() => window.__game.gameday && window.__game.gameday.phase); if (ph === 'plays') { await tick(3); await page.waitForTimeout(200); await page.screenshot({ path: `${SHOTS}/game-night.png` }); shotNight = true; } } }

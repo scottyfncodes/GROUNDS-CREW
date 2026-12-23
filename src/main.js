@@ -3,7 +3,7 @@ import { FEEL } from './config.js';
 import { clockText } from './season.js';
 import { AREAS, areaAt, dist } from './geometry.js';
 import { Surface, gx, gy } from './surface.js';
-import { Sim, ST, JOBS, localDate } from './sim.js';
+import { Sim, ST, JOBS, EQUIP_NAME, localDate } from './sim.js';
 import { newSeed } from './rng.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
@@ -20,7 +20,8 @@ function boot() {
   const canvas = document.getElementById('game');
   const surface = new Surface((w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; });
   const game = { settings: loadSettings(), speed: 1, paused: false, saveT: 0 };
-  const sim = game.sim = new Sim(surface, (type, data) => { game.renderer && game.renderer.on(type, data); game.sound.on(type, data); game.director && game.director(type, data); if (navigator.vibrate) try { if (type === 'stripe' && data.hand) navigator.vibrate(data.first ? [14, 60, 22] : data.q >= 0.75 ? 10 : 6); else if (type === 'bump') navigator.vibrate(18); else if (type === 'jobdone' || (type === 'stripe' && data.first) || type === 'buy') navigator.vibrate(12); } catch { /* not supported */ } if (type === 'jobdone' || type === 'buy' || type === 'newday' || type === 'summary') game.saveSoon();
+  const sim = game.sim = new Sim(surface, (type, data) => { game.renderer && game.renderer.on(type, data); game.sound.on(type, data); game.director && game.director(type, data); if (navigator.vibrate) try { if (type === 'stripe' && data.hand) navigator.vibrate(data.first ? [14, 60, 22] : data.q >= 0.75 ? 10 : 6); else if (type === 'bump') navigator.vibrate(18); else if (type === 'find') navigator.vibrate(data.set ? [20, 50, 20, 50, 40] : [12, 40, 16]); else if (type === 'sung' && data.q !== 'miss') navigator.vibrate(data.q === 'great' ? 12 : 7); else if (type === 'jobdone' || (type === 'stripe' && data.first) || type === 'buy') navigator.vibrate(12); } catch { /* not supported */ } if (type === 'jobdone' || type === 'buy' || type === 'newday' || type === 'summary' || (type === 'find' && !sim.drive)) game.saveSoon();   // picked up on the move, a find waits for the next autosave: packing the field would hitch the drive
+    if (type === 'find') game.ui.found(data); else if (type === 'toolstart') { game.speed = 1; game.paused = false; } else if (type === 'stretch') game.ui.stretch(data);
     if (type === 'gates' && data && data.auto) { r.reset(); game.ui.toast(`${clockText(sim.gate, true)}. The gates are open.`); }
     else if (type === 'gates' && data && data.early >= 30 && sim.earlyPay()) game.ui.toast(`Opened early on a ready field: +${sim.earlyPay()}`);
     else if (type === 'between') { r.reset(); game.ui.toast(`${data.win ? 'Won' : 'Lost'} the exhibition. ${clockText(sim.gate, true)} for game two.`); }
@@ -50,7 +51,9 @@ function boot() {
   game.reframe = () => r.frame(insets());
   addEventListener('resize', layout); addEventListener('orientationchange', () => setTimeout(layout, 120)); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
 
-  game.start = () => { if (sim.mode !== 'title') return; sim.start(); document.body.dataset.mode = 'day'; r.userMoved = false; r.frame(insets()); if (sim.day > 1 && !sim.daily) ui.showCard(); };
+  game.start = () => { if (sim.mode !== 'title') return; sim.start(); document.body.dataset.mode = 'day'; r.userMoved = false; r.frame(insets());
+    if (sim.day === 1 && sim.tutorial === 0 && !sim.daily) game.drive('classic');   // a brand-new park opens on the mower, already rolling out
+    if (sim.day > 1 && !sim.daily) ui.showCard(); };
   game.setSpeed = (n) => { game.speed = n; game.paused = false; };
   game.cycleSpeed = () => { game.speed = game.speed === 1 ? 2 : game.speed === 2 ? 4 : 1; game.paused = false; };
   game.togglePause = () => { if (sim.mode === 'title' || sim.mode === 'summary') return; game.paused = !game.paused; };
@@ -78,7 +81,8 @@ function boot() {
 
   /** A tap on the world: a groundskeeper first, then whatever part of the field is under the finger. */
   game.tap = (px, py) => {
-    game.sound.unlock(); if (sim.mode !== 'day' || sim.drive) return;
+    game.sound.unlock(); if (sim.mode !== 'day' || driving()) return;
+    { const f = r.findAt(px, py); if (f && sim.collect(f)) return; if (r.dogAt(px, py)) { r.on('pet'); game.sound.on('pet'); return; } }
     if (sim.daily) { game.sound.click(); if (sim.daily.done) ui.open('daily'); else if (!sim.jobs['mow:outfield']) ui.act('draw'); else { const j = sim.jobs['mow:outfield']; ui.openWorker(j.worker.id); } return; }
     let best = null, bd = 30; for (const w of sim.workers) { const b = r.workerBox(w), dx = Math.max(b.x0 - px, 0, px - b.x1), dy = Math.max(b.y0 - py, 0, py - b.y1), d = Math.hypot(dx, dy); if (d < 14 && d < bd) { bd = d; best = w; } }
     if (best) { game.sound.click(); ui.openWorker(best.id); return; }
@@ -91,11 +95,16 @@ function boot() {
     if (sim.tutorial === 0 && (found[0] === 'outfield' || found[0] === 'foul') && !sim.driveBlocked('classic')) { game.drive('classic'); return; }
     game.sound.click(); const sel = ui.kind === 'worker' && sim.worker(ui.ctx.id).state === ST.IDLE ? ui.ctx.id : null; ui.openArea(found, sel);
   };
+  /** One tap of the seventh-inning sing-along. */
+  game.sing = () => { if (!sim.gameday || sim.gameday.phase !== 'stretch' || game.paused) return false; game.sound.unlock(); game.ui.sung(sim.gameday.sing()); return true; };
+  addEventListener('pointerdown', (e) => { if (!(e.target.closest && e.target.closest('button, .sheet'))) game.sing(); });
   const driving = () => !!sim.drive && sim.drive.phase !== 'home' && sim.mode === 'day';
   bindInput(canvas, r, game.tap, driving);
 
   // ---- driving the mower yourself ---------------------------------------------------------------------------
   game.drive = (guide) => { const res = sim.startDrive(guide); if (!res.ok) { ui.toast(res.reason); return false; } ui.close(); game.speed = 1; game.paused = false; r.driveZ = 1; r.driveOff = [0, 0]; r.follow = null; game.sound.unlock(); return true; };
+  /** Take a hand tool out yourself. While the mower is still rolling in, the tool waits by the shed. */
+  game.hand = (key) => { const res = sim.startHand(key); if (!res.ok) { ui.toast(res.reason); return false; } ui.close(); game.sound.unlock(); if (res.queued) ui.toast(`Mower first, then the ${EQUIP_NAME[JOBS[key].equip]}.`); return true; };
   game.park = () => { if (sim.parkDrive()) { r.finger = null; game.saveSoon(); } };
   // arrow keys or WASD on a desktop: up drives, left and right steer, down slows you to a stop
   const keys = new Set(); addEventListener('keydown', (e) => { if (!driving() || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; const k = e.key.toLowerCase(); const map = { arrowup: 'u', w: 'u', arrowdown: 'd', s: 'd', arrowleft: 'l', a: 'l', arrowright: 'r', d: 'r' }; if (map[k]) { keys.add(map[k]); e.preventDefault(); e.stopPropagation(); } }, true);
@@ -108,6 +117,7 @@ function boot() {
     if (r.finger && offset()) { const c = r.stickCentre(), dx = r.finger[0] - c[0], dy = r.finger[1] - c[1], px = Math.hypot(dx, dy); if (px < FEEL.STICK_DEAD) { d.steer(null); return; }
       const wx = dx / r.cam.s, wy = -dy / (r.cam.s * 0.8), m = Math.hypot(wx, wy), ft = 4 + Math.min(1.25, px / FEEL.STICK_PX) * FEEL.DRIVE_THROTTLE_FT; d.steer([d.x + wx / m * ft, d.y + wy / m * ft]); return; }
     if (r.finger) { d.steer(r.toWorld(r.finger[0], r.finger[1])); return; }
+    if (keys.size && d.tool) { const x = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0), y = (keys.has('u') ? 1 : 0) - (keys.has('d') ? 1 : 0), m = Math.hypot(x, y); d.steer(m ? [d.x + x / m * 50, d.y + y / m * 50] : null); return; }   // on foot the keys are simply directions
     if (keys.size && !keys.has('d')) { const turn = (keys.has('l') ? 1 : 0) - (keys.has('r') ? 1 : 0), go = keys.has('u') ? 52 : 12, a = d.h + turn * 0.9; d.steer([d.x + Math.cos(a) * go, d.y + Math.sin(a) * go]); return; }
     d.steer(null); };
 
@@ -127,7 +137,7 @@ function boot() {
   const stepSim = (n) => { for (let i = 0; i < n; i++) sim.step(FEEL.SIM_DT); };
   function frame(now) {
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
-    if (sim.drive && game.speed !== 1) game.speed = 1;          // you are on the mower: the world runs at your speed
+    if ((driving() || (sim.gameday && sim.gameday.phase === 'stretch')) && game.speed !== 1) game.speed = 1;          // you are on the mower: the world runs at your speed
     steerFrame();
     const running = sim.mode !== 'title' && sim.mode !== 'summary' && !game.paused && !(sim.mode === 'day' && ui.holds()), simDt = running ? dt * game.speed : 0;
     acc += simDt; let n = Math.floor(acc / FEEL.SIM_DT); if (n > 14) { n = 14; acc = n * FEEL.SIM_DT; } acc -= n * FEEL.SIM_DT; stepSim(n);
@@ -149,7 +159,7 @@ function boot() {
     clockTo: (m) => { while (sim.mode === 'day' && sim.clock < m) sim.step(FEEL.SIM_DT); r.clearFx(); },
     // drive: start (with a guide), hold a finger at a ground point, lift, park; follow() drives a list of ground points by itself
     drive: {
-      start: (guide = 'classic') => game.drive(guide), steer: (x, y) => { if (sim.drive) sim.drive.steer(x == null ? null : [x, y]); }, park: () => game.park(),
+      start: (guide = 'classic') => game.drive(guide), hand: (key) => game.hand(key), steer: (x, y) => { if (sim.drive) sim.drive.steer(x == null ? null : [x, y]); }, park: () => game.park(),
       until: (fn, secs = 60) => { for (let i = 0; i < secs / FEEL.SIM_DT && !fn(); i++) sim.step(FEEL.SIM_DT); return !!fn(); },
       ready: () => test.drive.until(() => sim.drive && sim.drive.phase === 'drive', 30),
       /** Drive through ground points like a steady thumb resting 40 ft ahead along the line. */
@@ -164,7 +174,8 @@ function boot() {
     get gameday() { const g = sim.gameday; return g ? { phase: g.phase, lights: g.lights, crowd: g.crowd, home: g.board.home, away: g.board.away } : null; },
     get workers() { return sim.workers.map((w) => ({ id: w.id, state: w.state, x: w.x, y: w.y, equip: w.equip, job: w.job ? w.job.key : null })); },
     get drive() { const d = sim.drive; return d ? { phase: d.phase, x: d.x, y: d.y, heading: d.h, speed: d.v, blades: d.blades, guide: d.guide, stage: d.stage, stripes: sim.hand.list.length, last: sim.hand.last } : null; },
-    get hand() { return sim.handReport(); }, get tutorial() { return sim.tutorial; },
+    get hand() { return sim.handReport(); }, get finds() { return { found: Object.keys(sim.found), spots: sim.spots }; }, get groove() { return { v: sim.groove.v, level: sim.groove.level, tips: sim.tips }; },
+    get stretch() { const s = sim.gameday && sim.gameday.phase === 'stretch' ? sim.gameday : null; return s ? { at: s.pt, beats: s.stretch.beats.map((b) => b.t), hits: s.stretch.hits } : null; }, get tutorial() { return sim.tutorial; },
     get clock() { return { minutes: sim.clock, text: clockText(sim.clock), gate: sim.gate, gateText: clockText(sim.gate, true), light: sim.light, between: !!sim.dh }; },
     get crew() { return sim.workers.map((w) => ({ id: w.id, status: sim.statusOf(w), progress: w.job ? sim.jobProgress(w.job) : 0 })); },
     test,

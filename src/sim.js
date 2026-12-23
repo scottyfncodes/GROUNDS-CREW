@@ -9,6 +9,9 @@ import { AREAS, NAV, region, RG, dist, areaAt, FIELDERS } from './geometry.js';
 import { mowRoute, dragRoute, rakeRoute, chalkRoute, waterRoute, routeLength, PATTERN_DIRS } from './routes.js';
 import { GameDay } from './gameday.js';
 import { Drive, handPattern, designFidelity, handAxis, handCover, SPLIT_GUIDE } from './drive.js';
+import { HandTool, TOOLS, TOOL_OF, HAND_PACE } from './hand.js';
+import { Groove, TIP_CAP } from './song.js';
+import { dealFinds, findOf, setDone, BY_ID, SETS, FIND_PAY } from './finds.js';
 export { SPLIT_GUIDE };
 
 export const ST = {
@@ -87,6 +90,8 @@ export class Sim {
     // the clock: from the first coffee to the gates, which open by themselves at the card's time
     this.clock = DAY.START; this.gate = this.card.gate; this.watered = 0; this.sprinklers = []; this.facts = {}; this.morning = null; this.earlyMin = 0; this.dh = null; this.handoff = null; this.split = null;
     this.lastNight = null; this.night = nightWear(null, this.seed, this.day);
+    // the song your work plays and the tips it leaves; the lost and found, and what lies on the field today; the next tool in line
+    this.groove = new Groove(); this.tips = 0; this.found = {}; this.spots = null; this.nextTool = null;
     this._crew();
   }
 
@@ -100,7 +105,7 @@ export class Sim {
    */
   startDaily(date, owned = {}, gallery = [], frame = null) {
     const seed = dateSeed(date); this.day = 2; this.reseed(seed); this.surface.initWorn(seed); this.tutorial = 5;
-    this.upgrades = {}; for (const u of UPGRADES) if (u.kind === 'design' && owned[u.id] === true) this.upgrades[u.id] = true;
+    this.spots = []; this.upgrades = {}; for (const u of UPGRADES) if (u.kind === 'design' && owned[u.id] === true) this.upgrades[u.id] = true;
     this.gallery = (Array.isArray(gallery) ? gallery : []).filter((g) => g && typeof g.d === 'string' && g.d.length <= 4000).map((g) => ({ n: cleanName(g.n) || 'Untitled', d: packDesign(unpackDesign(g.d)) })).slice(0, this.gallerySlots()); this.setFrame(frame);
     this.daily = { date, prompt: dailyPrompt(date), t0: 0, done: null }; this.refresh(); return this.daily;
   }
@@ -230,7 +235,7 @@ export class Sim {
     if (def.heat && this.watered >= 1) return 'Already watered';
     if (this.jobs[key]) return `${this.jobs[key].worker.name} is on it`;
     if (isRider(def.equip)) { if (!this.riderSlot()) return this._riderBusy(); }
-    else { const holder = this.equip[def.equip]; if (holder) return holder === 'boss' ? `You are on the ${EQUIP_NAME[def.equip]}` : `${this.worker(holder).name} has the ${EQUIP_NAME[def.equip]}`; }
+    else { const holder = this.equip[def.equip]; if (holder) return holder === 'boss' ? `You have the ${EQUIP_NAME[def.equip]}` : `${this.worker(holder).name} has the ${EQUIP_NAME[def.equip]}`; }
     const w = workerId ? this.worker(workerId) : this.freeWorker(); if (!w || w.state !== ST.IDLE) return workerId && w ? `${w.name} is busy` : 'Crew is busy';
     return null;
   }
@@ -264,7 +269,7 @@ export class Sim {
       if (def.heat) { if (this.card.event !== 'heat' || this.watered >= 1) continue; } else if (c.areas[def.area] >= 0.97 && !job) continue;
       const v = def.heat ? 0 : c.areas[def.area], m = def.heat ? 0 : Math.min(v, (this.morning && this.morning[def.area]) ?? v);
       // a job under way has its own progress; grass you are cutting by hand is as far along as the area is
-      const left = job ? 1 - this.jobProgress(job) : def.equip === 'rider' && this.drive && m < 0.97 ? Math.min(1, Math.max(0, (0.97 - v) / (0.97 - m))) : 1;
+      const left = job ? 1 - this.jobProgress(job) : (this._yours(key) || (def.equip === 'rider' && this.drive && !this.drive.tool)) && m < 0.97 ? Math.min(1, Math.max(0, (0.97 - v) / (0.97 - m))) : 1;
       // by hand you cut only what is long: a morning of worn patches is a quick touch-up, though the crew still mow it all
       const patchy = def.equip === 'rider' && !job ? Math.min(1, PLAN.PATCH_BASE + PLAN.PATCH_K * this.surface.longShare(AREAS[def.area].id)) : 1;
       out.push({ key, area: def.area, rider: def.equip === 'rider', job, left, patchy }); }
@@ -309,7 +314,7 @@ export class Sim {
    * The park as it stands at dawn, for a save code: its progress, not today's grass (a code is short, and loading one starts
    * that morning afresh). Taken at the start of each day, so a code never carries today's pay twice.
    */
-  snapshot() { return { day: this.day, bucks: this.bucks - this.earned, seed: this.seed, upgrades: { ...this.upgrades }, patterns: { ...this.patterns }, tutorial: this.tutorial, record: { ...this.record }, season: { ...this.season }, banners: this.banners.slice(), titles: this.titles.slice(), post: this.post ? { ...this.post } : null, offDays: this.offDays, design: packDesign(this.design), designName: this.designName, designsMowed: this.designsMowed, gallery: this.gallery.map((g) => ({ ...g })), frame: this.frame, lastNight: this.lastNight, asked: this.card.pattern }; }
+  snapshot() { return { day: this.day, bucks: this.bucks - this.earned, seed: this.seed, upgrades: { ...this.upgrades }, patterns: { ...this.patterns }, tutorial: this.tutorial, record: { ...this.record }, season: { ...this.season }, banners: this.banners.slice(), titles: this.titles.slice(), post: this.post ? { ...this.post } : null, offDays: this.offDays, design: packDesign(this.design), designName: this.designName, designsMowed: this.designsMowed, gallery: this.gallery.map((g) => ({ ...g })), frame: this.frame, lastNight: this.lastNight, asked: this.card.pattern, found: { ...this.found } }; }
   /** What a save code holds: this morning's park. */
   codeState() { const d = this.dawn && this.dawn.day === this.day ? this.dawn : this.snapshot(); return { ...d, design: packDesign(this.design), designName: this.designName, gallery: this.gallery.map((g) => ({ ...g })), frame: this.frame }; }
   /** Ask Gus: his answer is kept for the rest of the day (and in the save), as he gave it. */
@@ -323,6 +328,7 @@ export class Sim {
     const two = !!this.upgrades.mower, big = SPLIT_GUIDE[this.patterns.outfield];
     let you = 0, wait = 0; const drive = (j, pick) => { you += this.jobSecs(j.key, 'you', pick).done * j.left * j.patchy; };
     for (const j of todo) {
+      if (this._yours(j.key)) { you += this.jobSecs(j.key).done * j.left / HAND_PACE; continue; }   // the hand job you are on yourself
       if (j.job && j.job.split && !(this.split && this.split.done)) { const g = SPLIT_GUIDE[j.job.pattern]; you += this.jobSecs(j.key, 'you', g).done * Math.max(0, 1 - handCover(this.hand.list, this.surface, PATTERN_DIRS[j.job.pattern][0]) / STARS.SPLIT); }   // your direction of a split cut
       if (j.job) { const k = crew.find((c) => c.w === j.job.worker); if (k) { give(k, this.jobSecs(j.key, k.w, j.job.split ? 'split:' + j.job.pattern : j.job.pattern), j.left); if (j.rider && !two) wait = k.t; } else drive(j); continue; }   // else a hand-off queued behind you
       if (j.rider && two && j.area === 'foul') hand.push(j);
@@ -352,7 +358,7 @@ export class Sim {
 
   // ---- commands ----------------------------------------------------------------------------------------
 
-  start() { if (this.mode === 'title') { this.mode = 'day'; if (!this.morning) this.morning = { ...this.refresh().areas }; if (this.daily) this.daily.t0 = this.time; this.emit('start'); } }
+  start() { if (this.mode === 'title') { this.mode = 'day'; if (!this.morning) this.morning = { ...this.refresh().areas }; if (!this.spots) this._deal(); if (this.daily) this.daily.t0 = this.time; this.emit('start'); } }
 
   /**
    * Send a groundskeeper. `pattern` for a mowing job; `handoff` ({ flip }) when they finish an outfield you started:
@@ -405,7 +411,7 @@ export class Sim {
 
   /** Why you cannot take the riding mower out right now, or null. */
   driveBlocked(guide) {
-    if (this.mode !== 'day') return 'Not during the game'; if (this.drive) return 'You are already driving';
+    if (this.mode !== 'day') return 'Not during the game'; if (this.drive && !this._free()) return this.drive.tool ? `You have the ${EQUIP_NAME[this.drive.slot]} out` : 'You are already driving';
     if (!this.riderSlot()) return this._riderBusy();
     if (guide === 'design' && !countCells(this.design)) return 'Draw something first';
     return null;
@@ -413,12 +419,12 @@ export class Sim {
   startDrive(guide) {
     const owned = this.patternsOwned('outfield').map((p) => p.id); guide = owned.includes(guide) ? guide : null;
     const why = this.driveBlocked(guide); if (why) return { ok: false, reason: why };
-    const slot = this.riderSlot(); this.drive = new Drive(this, guide, slot); this.equip[slot] = 'boss'; if (guide) this.patterns.outfield = guide;
+    this._drop(); this.nextTool = null; const slot = this.riderSlot(); this.drive = new Drive(this, guide, slot); this.equip[slot] = 'boss'; if (guide) this.patterns.outfield = guide;
     if (this.tutorial === 0) this.tutorial = 1;
     this.emit('drivestart', { worker: this.drive.boss, guide }); return { ok: true };
   }
   parkDrive(handoff = true) {
-    const d = this.drive; if (!d || d.phase === 'home') return false; d.park(); this._handSettle(); if (this.tutorial <= 2) this.tutorial = 3;
+    const d = this.drive; if (!d || d.phase === 'home' || d.phase === 'sweep') return false; d.park(); if (d.tool) { this.emit('park', { worker: d.boss, handoff: null }); return true; } this._handSettle(); if (this.tutorial <= 2) this.tutorial = 3;
     if (handoff) { this.handoff = this._handoffPlan(); this._handoffNext(); }
     this.emit('park', { worker: d.boss, handoff: this.handoff || (this.jobs['mow:outfield'] && this.jobs['mow:outfield'].handoff ? this.jobs['mow:outfield'] : null) }); return true;
   }
@@ -441,6 +447,72 @@ export class Sim {
     const r = this.assign(w.id, 'mow:outfield', h.pattern, h); this.handoff = null;
     if (r.ok) { this.sayT = 0; this.say(w, w.id === 'gus' ? 'I\'ll finish her off, boss.' : w.id === 'frankie' ? 'My turn! I\'ll match your lines.' : 'I\'ll finish it your way.'); }
   }
+  // ---- the hand jobs, done yourself ------------------------------------------------------------------------
+
+  /** Whether you are out doing this hand job now. */
+  _yours(key) { const d = this.drive; return !!d && !!d.tool && d.key === key && d.phase !== 'home'; }
+  /** A tool on its way back can be swapped for the next one where you stand. */
+  _free() { return !this.drive || (!!this.drive.tool && this.drive.phase === 'home'); }
+  _drop() { const d = this.drive; if (!d || !d.tool) return null; this.equip[d.slot] = null; this.drive = null; return [d.x, d.y]; }
+  /** Why you cannot do this hand job yourself right now, or null. While the mower rolls home, the tool waits its turn. */
+  handBlocked(key) {
+    const def = JOBS[key], slot = TOOL_OF[key]; if (!slot) return 'Leave that one to the crew'; if (this.mode !== 'day' || this.daily) return 'Not during the game';
+    if (this.jobs[key]) return `${this.jobs[key].worker.name} is on it`; if ((this.cond || this.refresh()).areas[def.area] >= 0.97) return 'Already done';
+    const holder = this.equip[slot]; if (holder && holder !== 'boss') return `${this.worker(holder).name} has the ${EQUIP_NAME[slot]}`;
+    if (this.drive && this.drive.phase !== 'home') return this.drive.tool ? `You have the ${EQUIP_NAME[this.drive.slot]} out` : 'Park the mower first';
+    return null;
+  }
+  startHand(key) {
+    const why = this.handBlocked(key); if (why) return { ok: false, reason: why };
+    if (!this._free()) { this.nextTool = key; return { ok: true, queued: true }; }
+    const slot = TOOL_OF[key]; this.nextTool = null; this.drive = new HandTool(this, slot, this._drop()); this.equip[slot] = 'boss';
+    this.emit('toolstart', { worker: this.drive.boss, key, slot }); return { ok: true };
+  }
+  /** A hand job you finished: it pays and counts just as when the crew does it. */
+  finishHand(tool) {
+    const { key, area } = tool, pay = this.paid[key] ? 0 : this.jobPay(key); this.paid[key] = true; this.bucks += pay; this.earned += pay; this.doneToday++;
+    if (key === 'rake:mound') this.facts.rakedAt = this.clock; if (area === 'skin') this.wet = 0; this.refresh(); if (area === 'infield') this.patternDone.infield = 'classic';
+    if (this.tutorial === 3) this.tutorial = 4;
+    this.emit('jobdone', { worker: tool.boss, job: { key, type: JOBS[key].type, area }, pay, hand: true });
+  }
+  /**
+   * What to do next, for the strip at the bottom: a hand job for you, and one for each groundskeeper standing free. What
+   * counts tonight comes first, then the longest; you get the one that comes after what the free crew can start on.
+   */
+  nextUp() {
+    if (this.mode !== 'day' || this.daily) return { you: null, crew: [] };
+    const x2 = this.card.x2 || [], jobs = this.todo().filter((j) => !j.job && !this._yours(j.key)).map((j) => ({ ...j, s: this.jobSecs(j.key).done + (x2.includes(j.area) ? 1000 : 0) })).sort((a, b) => b.s - a.s);
+    const free = this.workers.filter((w) => w.state === ST.IDLE), crew = []; let hand = jobs.filter((j) => !j.rider);
+    const drivable = jobs.some((j) => j.rider && j.area === 'outfield') && !this.driveBlocked(null) ? 'mow:outfield' : null;
+    // with the mower waiting you belong on it; otherwise take a hand job, and leave the rest to whoever is free
+    const mine = drivable ? null : hand.find((j) => !this.handBlocked(j.key)); if (mine) hand = hand.filter((j) => j !== mine);
+    for (const w of free) { const best = hand.filter((j) => !this.blocked(j.key, w.id)).sort((a, b) => b.s * this.skill(w.id, JOBS[b.key].equip) - a.s * this.skill(w.id, JOBS[a.key].equip))[0]; if (best) { crew.push({ id: w.id, name: w.name, key: best.key }); hand = hand.filter((j) => j !== best); } }
+    return { you: drivable || (mine ? mine.key : null), crew };
+  }
+
+  // ---- the groove, and the lost and found --------------------------------------------------------------------
+
+  /** Good steady work plays the song, and a phrase finished in the groove leaves a tip in the jar (up to a day's worth). */
+  _song(dt) {
+    const d = this.drive, g = this.groove.step(d && d.driving && this.mode === 'day' ? d.flow : 0, dt); if (!g) return;
+    const tip = this.daily ? 0 : Math.min(g.tip, TIP_CAP - this.tips); if (tip) { this.tips += tip; this.bucks += tip; this.earned += tip; }
+    if (g.up) this.emit('groove', { level: g.up }); if (g.note != null) this.emit('note', { ...g, tip, x: d.x, y: d.y });
+  }
+  _deal() { this.spots = dealFinds(this.seed, this.day, this.found); }
+  /** Whether a find can be seen yet: its grass cut, or its dirt worked. */
+  spotShown(s) { const S = this.surface; return region(s.x, s.y) === RG.SKIN ? S.scuffAt(s.x, s.y) < 40 : S.roughAt(s.x, s.y) < 60; }
+  /** Pick a find up. Something new goes on the shelf; a set made whole brings its gift to the park. */
+  collect(s) {
+    if (!s || s.got || this.mode !== 'day' || !this.spotShown(s)) return false; s.got = true;
+    const f = findOf(s.id), fresh = !!BY_ID[s.id] && !this.found[s.id]; if (fresh) this.found[s.id] = this.day;
+    const set = fresh && setDone(this.found, f.set) ? SETS.find((x) => x.id === f.set) : null, pay = (fresh ? FIND_PAY.fresh : FIND_PAY.foul) + (set ? FIND_PAY.set : 0);
+    this.bucks += pay; this.earned += pay; this.emit('find', { find: f, fresh, set, pay, x: s.x, y: s.y }); return true;
+  }
+  /** What the finds have brought to the park for good: 'biscuit', 'lights', 'gnome', 'statue'. */
+  gift(id) { const s = SETS.find((x) => x.gift === id); return !!s && setDone(this.found, s.id); }
+  /** Where you are, anything lying within reach that shows is yours. */
+  _reach() { const d = this.drive; if (d && d.driving) for (const s of this.spots || []) if (!s.got && Math.hypot(s.x - d.x, s.y - d.y) < 15) this.collect(s); }
+
   /** A finished hand stripe: count it, celebrate the first one, tell the page. */
   handStripe(boss, pts, res, len, rolled, raw = len) {
     this.stripes++; let first = false;
@@ -486,7 +558,7 @@ export class Sim {
   openGates(auto = false) {
     if (this.mode !== 'day') return false;
     const check = this.gateCheck(), early = auto || check.unfinished ? 0 : Math.max(0, this.gate - this.clock); if (!this.dh) this.earlyMin = early;
-    this.workers.forEach((w) => { if (w.job) this.cancel(w.id); }); if (this.drive) this.parkDrive(false); this.handoff = null;
+    this.workers.forEach((w) => { if (w.job) this.cancel(w.id); }); if (this.drive) this.parkDrive(false); this.handoff = null; this.nextTool = null;
     this.facts.gateField = check.field; if (this.card.event === 'heat' && this.watered < 1) { this.surface.parch = 1; this.surface.flush(true); }
     this.tutorial = 5; this.mode = 'gameday'; this.gameday = new GameDay(this); this.emit('gates', { auto, early }); return true;
   }
@@ -502,7 +574,8 @@ export class Sim {
     if (this.mode !== 'summary') return false;
     // a series under way plays its next game on a day of its own; a finished one hands over to the next season
     const p = this.post; if (p && p.over) this.post = null; else if (p) { p.g++; this.offDays++; }
-    this.day++; this.card = this._cardFor(this.day); if (!this.post && this.card.game === 1) this.season = { w: 0, l: 0 }; this.hand = { list: [], last: null }; this.drive = null;
+    this.day++; this.card = this._cardFor(this.day); if (!this.post && this.card.game === 1) this.season = { w: 0, l: 0 }; this.hand = { list: [], last: null }; this.drive = null; this.groove = new Groove(); this.tips = 0; this.nextTool = null; this._deal();
+    for (const e in this.equip) this.equip[e] = null; for (const w of this.workers) { w.equip = null; w.rush = 0; }   // a skipped evening leaves nobody holding yesterday's gear
     // a touch-up morning follows a cool night: the grass barely grew, only the worn patches stand out
     this.night = nightWear(this.lastNight, this.seed, this.day);
     this.surface.parch = 0; this.surface.wear(this.seed, this.day, this.card.event === 'rain' && !this.upgrades.tarp, this.card.hero === 'touchup' ? DAY.TOUCHUP : 1, this.night); this.wet = this.card.event === 'rain' && !this.upgrades.tarp ? 1 : 0; this.patternDone = {}; this.mowedDesign = null; this.paid = {}; this.earned = 0; this.doneToday = 0; this.stripes = 0; this.firstStripe = false; this.gameday = null; this.summary = null; this.light = 'morning'; this.mode = 'day';
@@ -522,12 +595,13 @@ export class Sim {
     this.time += dt; if (this.sayT > 0) this.sayT -= dt; for (const w of this.workers) if (w.say && (w.say.t -= dt) <= 0) w.say = null;
     if (this.wet > 0 && this.mode === 'day') this.wet = Math.max(this.cond && this.cond.areas.skin > 0.97 ? 0 : 0.25, this.wet - dt / 240);
     for (const w of this.workers) { w.px = w.x; w.py = w.y; this._worker(w, dt); }
-    if (this.drive) { this.drive.step(dt); if (this.drive.done) { const b = this.drive.boss, slot = this.drive.slot, wait = Object.values(this.jobs).find((j) => j.waitRider && j.equip === slot); this.drive = null; this.equip[slot] = wait ? wait.worker.id : null; if (wait) wait.waitRider = false; this.emit('returned', { worker: b, equip: slot }); } }
+    if (this.drive) { this.drive.step(dt); if (this.drive.done) { const b = this.drive.boss, slot = this.drive.slot, wait = Object.values(this.jobs).find((j) => j.waitRider && j.equip === slot); this.drive = null; this.equip[slot] = wait ? wait.worker.id : null; if (wait) wait.waitRider = false; this.emit('returned', { worker: b, equip: slot }); if (this.nextTool) { const k = this.nextTool; this.nextTool = null; if (this.mode === 'day') this.startHand(k); } } }
+    this._song(dt); if (this.mode === 'day') this._reach();
     if (this.handoff) this._handoffNext();
     if (this.gather && (this.gather.t -= dt) <= 0) { this.gather = null; this.workers.filter((w) => w.state === ST.IDLE).forEach((w) => this._goIdle(w)); }
     if (this.mode === 'gameday') this.gameday.step(dt);
     if (this.mode === 'day' && !this.daily) this._clock(dt);
-    if ((this._statT -= dt) <= 0) { this._statT = 0.5; this.refresh(); if (this.daily) this._dailyCheck(); if (this.drive && this.drive.driving && this.mode === 'day') { this._handPay(); this._splitCheck(); } }
+    if ((this._statT -= dt) <= 0) { this._statT = 0.5; this.refresh(); if (this.daily) this._dailyCheck(); if (this.drive && this.drive.driving && !this.drive.tool && this.mode === 'day') { this._handPay(); this._splitCheck(); } }
   }
 
   /** The day clock: the light follows it, someone mentions the hour before the gates, and at the card's time they open. */
@@ -565,7 +639,7 @@ export class Sim {
   }
 
   _worker(w, dt) {
-    const job = w.job, def = job && JOBS[job.key], hurry = this.mode === 'gameday' ? 1.7 : 1; w.moving = false; if (w.hop > 0) w.hop = Math.max(0, w.hop - dt / FEEL.ASSIGN_HOP); if (w.cheer > 0) w.cheer -= dt;
+    const job = w.job, def = job && JOBS[job.key], hurry = w.rush || (this.mode === 'gameday' ? 1.7 : 1); w.moving = false; if (w.hop > 0) w.hop = Math.max(0, w.hop - dt / FEEL.ASSIGN_HOP); if (w.cheer > 0) w.cheer -= dt;
     switch (w.state) {
       case ST.IDLE:
         if (w.path) { this._move(w, FEEL.WALK_SPEED * w.pace * hurry, dt); w.pose = 'stand'; break; }
@@ -646,7 +720,7 @@ export class Sim {
 
   toSave() { return { day: this.day, bucks: this.bucks, seed: this.seed, upgrades: this.upgrades, patterns: this.patterns, tutorial: this.tutorial, paid: this.paid, earned: this.earned, doneToday: this.doneToday, light: ['afternoon', 'golden'].includes(this.light) ? this.light : 'morning', record: this.record, season: this.season, banners: this.banners, patternDone: this.patternDone, wet: this.wet, design: packDesign(this.design), designName: this.designName, mowedDesign: this.mowedDesign, designsMowed: this.designsMowed, gallery: this.gallery, frame: this.frame, outfieldBy: this.outfieldBy, hand: this.hand.list.map((h) => [h.ax, h.len, h.q, h.arc ? 1 : 0, h.of ? 1 : 0]),
     clock: Math.round(this.clock), gate: this.gate, watered: this.watered, sprinklers: this.sprinklers, facts: this.facts, morning: this.morning, earlyMin: this.earlyMin, dh: this.dh,
-    asked: this.card.pattern, lastNight: this.lastNight, gus: this.gus, dawn: this.dawn, post: this.post, offDays: this.offDays, titles: this.titles, field: this.surface.serialize() }; }
+    asked: this.card.pattern, lastNight: this.lastNight, gus: this.gus, dawn: this.dawn, post: this.post, offDays: this.offDays, titles: this.titles, found: this.found, spots: this.spots, tips: this.tips, field: this.surface.serialize() }; }
   fromSave(s) {
     const num = (v, lo, hi, d) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
     this.day = Math.floor(num(s.day, 1, 1e6, 1)); this.bucks = Math.floor(num(s.bucks, 0, 1e9, 0)); this.seed = Math.floor(num(s.seed, 0, 2 ** 31, 1948));
@@ -688,6 +762,9 @@ export class Sim {
     const ln = s.lastNight, int = (v, hi) => Math.floor(num(v, 0, hi, 0)); this.lastNight = ln && typeof ln === 'object' && ['runs', 'hits', 'xbh', 'ks', 'margin'].every((k) => Number.isFinite(ln[k])) ? { runs: int(ln.runs, 99), hits: int(ln.hits, 99), xbh: int(ln.xbh, 99), ks: int(ln.ks, 99), margin: int(ln.margin, 99) } : null;
     this.night = nightWear(this.lastNight, this.seed, this.day);
     this.dawn = s.dawn && typeof s.dawn === 'object' && s.dawn.day === this.day ? s.dawn : null;
+    // the lost and found: known things only; a park from before it is dealt today's finds now
+    this.found = {}; for (const id in BY_ID) if (s.found && Number.isFinite(s.found[id])) this.found[id] = Math.floor(num(s.found[id], 1, 1e6, 1)); this.tips = Math.floor(num(s.tips, 0, TIP_CAP, 0));
+    if (Array.isArray(s.spots)) this.spots = s.spots.filter((p) => p && typeof p.id === 'string' && findOf(p.id) && Number.isFinite(p.x) && Number.isFinite(p.y) && region(p.x, p.y) !== RG.OUT).slice(0, 4).map((p) => ({ id: p.id, x: p.x, y: p.y, got: p.got === true })); else this._deal();
     this.surface.deserialize(s.field); this.rng = mulberry(this.seed + this.day * 7919); this._crew(); this.refresh();
   }
 }

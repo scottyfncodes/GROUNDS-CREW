@@ -41,6 +41,10 @@
   </header>
 
 
+  <button class="icon finds" id="finds" type="button" aria-label="Lost and found" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16v11H4zM3 5h18v3H3zM9 11h6v2H9z" fill-rule="evenodd"/></svg><b id="finds-n">0</b></button>
+  <div class="groove" id="groove" role="status" hidden><i></i><i></i><i></i><span id="groove-t"></span></div>
+  <button class="findcard" id="findcard" type="button" aria-live="polite" hidden></button>
+  <section class="stretch" id="stretch" aria-label="Seventh-inning stretch" hidden><div class="lane" id="lane"><i class="plate"></i></div><b class="call" id="call" aria-live="polite"></b></section>
   <button class="today" id="today" type="button" hidden></button>
 
   <section class="title" id="title" aria-label="Title">
@@ -71,10 +75,11 @@
     <button class="enamel enamel--bar" id="open-gates" type="button">Open gates</button>
     <button class="enamel enamel--bar enamel--quiet tab--daily" id="leave" type="button">Back to the park</button>
   </nav>
+  <div class="crewstrip next" id="next" aria-label="What to do next" hidden></div>
   <div class="crewstrip" id="crewstrip" aria-label="What the crew is doing while you drive" hidden></div>
   <nav class="bar drivebar" id="drivebar" aria-label="Driving the mower" hidden>
     <button class="tab" id="d-guide" type="button" aria-pressed="true" aria-label="Guide lines">Guide</button>
-    <div class="tab readout" role="status" aria-label="Outfield cut and how true your lines run"><span><small>CUT</small><b id="d-cut">0%</b></span><span><small>LINES</small><b id="d-true">–</b></span></div>
+    <div class="tab readout" role="status" aria-label="Outfield cut and how true your lines run"><span><small id="d-l1">CUT</small><b id="d-cut">0%</b></span><span><small id="d-l2">LINES</small><b id="d-true">–</b></span></div>
     <button class="enamel enamel--bar" id="d-park" type="button">Park it</button>
   </nav>
   <aside aria-label="Messages">
