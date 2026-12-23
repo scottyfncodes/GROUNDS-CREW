@@ -5,6 +5,7 @@ import { FIELDERS, DUGOUT, FIRST, SECOND, THIRD, HOME, MOUND, dist } from './geo
 import { PAY, SEASON_GAMES, BLIMP, DAY, PLAYS_NIGHT, STARS, LEAGUE } from './config.js';
 import { pickPlays, pickHome, playOf, heldPart, HELD_LINE } from './plays.js';
 import { mulberry } from './rng.js';
+import { verseBeats, STRETCH } from './song.js';
 
 const BASES = [HOME, FIRST, SECOND, THIRD];
 const cardLabel = (c) => ({ art: 'Drawn for the blimp', pattern: 'Special request', rain: 'Dry infield', kids: "Kids' Day lines", fireworks: 'Fireworks Night crowd', rivalry: 'Rivalry infield', daygame: 'Day game grass', heat: 'Watered in the heat', tv: 'Hand-cut for TV', slow: 'Slow infield', double: 'Held up for two games', photo: 'Team photo at 2', inspector: 'Inspector signed off', band: 'Ready for the band', early: 'Early gates, ready', ace: 'Fresh mound for the ace', derby: 'Ready for the Derby', oldtimers: "Old-timers' stripes", allstar: 'All-Star field', playoff: 'Postseason field' }[c.event] || 'Tonight');
@@ -57,6 +58,34 @@ export class GameDay {
     this.night = { runs: home + away, hits: count((p) => p.anim === 'hit' || p.anim === 'hr') + Math.round((home + away) * 0.8) + Math.floor(this.rng() * 4), xbh: count((p) => (p.anim === 'hit' && p.bases >= 2) || p.anim === 'hr') + Math.floor(this.rng() * 3), ks: count((p) => p.anim === 'k' || p.anim === 'linefoul') * 2 + 2 + Math.floor(this.rng() * 9), margin: Math.abs(home - away) };
   }
 
+  /**
+   * The seventh-inning stretch: the park sings, and the crew drags the infield in time, as grounds crews do. Tap each word
+   * as it lands. A good sing-along leaves a tip; watching (or skipping) costs nothing.
+   */
+  startStretch() {
+    this.clearBases(); this.go('stretch'); this.stretched = true; this.board.inning = 7; for (const a of this.actors.filter((x) => x.team === 'home')) this.send(a, DUGOUT.home, 64);
+    const beats = verseBeats(this.sim.day), end = beats[beats.length - 1]; this.stretch = { beats, end: end.t + end.dur, hits: 0, great: 0, taps: 0, combo: 0, done: false, tip: 0 };
+    this.say('Seventh-inning stretch! Tap along.', 3); this.sim.emit('stretch', { on: true });
+    beats.forEach((b) => this.at(b.t, () => this.sim.emit('sing', { note: b.note, dur: b.dur })));
+    // two of the crew bring the mats out from the gate and round the infield arc
+    this.sim.workers.slice(0, 2).forEach((w, i) => { w.equip = 'mat'; w.rush = 2.6; w.pose = 'stand'; w.state = 'IDLE'; w.path = [[-185, 106], [-165, 125], ...[2.5, 2.1, 1.7, 1.3, 0.95, 0.7].map((a) => [Math.cos(a) * (84 - i * 15), 60 + Math.sin(a) * (84 - i * 15)])]; w.pi = 0; });
+  }
+  /** One tap of the sing-along: the nearest word within reach, and how close it was. */
+  sing() {
+    const s = this.stretch; if (this.phase !== 'stretch' || !s || s.done) return null; s.taps++; let best = null, bd = STRETCH.GOOD; for (const b of s.beats) { const d = Math.abs(b.t - this.pt); if (!b.hit && d <= bd) { bd = d; best = b; } }
+    if (!best) { s.combo = 0; this.sim.emit('sung', { q: 'miss' }); return 'miss'; }
+    best.hit = bd <= STRETCH.GREAT ? 'great' : 'good'; s.hits++; s.combo++; if (best.hit === 'great') s.great++; this.cheer = Math.min(1, this.cheer + 0.12);
+    for (const w of this.sim.workers) w.cheer = Math.max(w.cheer || 0, 0.32); this.sim.emit('sung', { q: best.hit, note: best.note, combo: s.combo, word: best.word }); return best.hit;
+  }
+  /** The last note: how it went, a tip if you sang, and the Clovers come to bat. */
+  _endStretch() {
+    const s = this.stretch; if (!s || s.done) return; s.done = true; const n = s.beats.length, k = (s.hits + s.great) / (2 * n);
+    s.tip = s.hits ? Math.max(1, Math.round(k * STRETCH.TIP)) : 0; this.cheer = Math.max(this.cheer, 0.5 + k / 2);
+    this.say(!s.hits ? 'The whole park sang.' : s.hits === n ? (s.great === n ? 'Note perfect! They heard it downtown.' : 'Every word! What a stretch.') : k > 0.6 ? 'What a sing-along.' : 'The whole park sang along.', 2.6);
+    this._crewOff(); this.sim.emit('stretch', { on: false, hits: s.hits, great: s.great, of: n, tip: s.tip });
+  }
+  _crewOff() { for (const w of this.sim.workers) { if (w.equip === 'mat' && w.rush) { w.path = this.sim._pathTo(w, w.home); w.pi = 0; w.equip = null; } w.rush = 0; } }
+
   say(text, secs = 2.6) { this.caption = text; this.captionT = secs; this.sim.emit('caption', { text }); }
   at(t, fn) { this.queue.push({ t: this.pt + t, fn }); this.queue.sort((a, b) => a.t - b.t); }
   actor(team, role, from, to, speed = 46) { const a = { team, role, x: from[0], y: from[1], px: from[0], py: from[1], to: to.slice(), speed, face: to[0] >= from[0] ? 1 : -1, pose: 'stand', moving: false, step: 0, id: team + role }; this.actors.push(a); return a; }
@@ -85,6 +114,7 @@ export class GameDay {
       case 'blimp': this.blimp = Math.min(1, this.pt / 0.6); if (this.pt > 2.2 && !this.oohed) { this.oohed = true; this.cheer = Math.min(1, 0.35 + this.stars * 0.22 + (this.stripes === 'true' ? 0.2 : this.stripes === 'wobbly' ? -0.25 : 0)); sim.emit('ooh', { stars: this.stars, stripes: this.stripes }); } if (this.pt > 6.2) { this.blimp = 0; this.go('players'); this.takeField(); } break;
       case 'players': if (this.pt > 5.2) { this.go('plays'); this.nextPlay(); } break;
       case 'plays': break;
+      case 'stretch': if (this.pt > this.stretch.end) this._endStretch(); if (this.pt > this.stretch.end + 2.4) { this.go('plays'); this.nextPlay(); } break;
       case 'final': if (this.pt > 3.4) { if (this.fireworks) { this.go('fireworks'); this.say('Fireworks!', 3); } else this.finish(); } break;
       case 'fireworks': if ((this.sparkT = (this.sparkT || 0) - dt) <= 0) { this.sparkT = 0.35 + this.rng() * 0.5; this.sparks++; sim.emit('firework', { x: (this.rng() - 0.5) * 300, y: 300 + this.rng() * 140, z: 110 + this.rng() * 90, hue: Math.floor(this.rng() * 5) }); this.cheer = Math.max(this.cheer, 0.4); } if (this.pt > 7) this.finish(); break;
     }
@@ -100,7 +130,7 @@ export class GameDay {
   /** The seventh: the Clovers jog in, the visitors take the field, and the home side comes to bat. */
   comeToBat() {
     this.clearBases(); for (const a of this.actors.filter((x) => x.team === 'home')) this.send(a, DUGOUT.home, 64);
-    this.bat = 'home'; this.board.inning = 7; this.say(`Seventh-inning stretch. The Clovers come to bat.`, 3.4); this.sim.emit('organ', {});
+    this.bat = 'home'; this.board.inning = 7; this.say('The Clovers come to bat.', 3.4); this.sim.emit('organ', {});
     Object.entries(FIELDERS).forEach(([role, p], i) => { const a = this.actor('away', role, [DUGOUT.away[0] - i * 2, DUGOUT.away[1] + (i % 3) * 3], DUGOUT.away); this.at(0.4 + i * 0.12, () => this.send(a, p, 60)); });
   }
   batter() { const b = this.actor(this.bat, 'BAT', DUGOUT[this.bat], [-7, 0.5], 40); b.face = 1; this.sim.emit('walkup', {}); return b; }
@@ -121,6 +151,7 @@ export class GameDay {
     this.clearBases();
     if (this.playI >= this.plays.length) { this.go('final'); this.board.home = this.final.home; this.board.away = this.final.away; this.board.inning = 9;
       this.say(this.final.home > this.final.away ? `Clovers win, ${this.final.home}–${this.final.away}.` : `The ${this.opp.short} take it, ${this.final.away}–${this.final.home}.`, 3.4); this.cheer = 1; this.sim.emit('final', { win: this.final.home > this.final.away }); return; }
+    if (this.playI === this.homeFrom && this.bat === 'away' && this.part !== 1 && !this.stretched) { this.startStretch(); return; }
     if (this.playI === this.homeFrom && this.bat === 'away') { this.comeToBat(); this.at(5.6, () => this.nextPlay()); return; }
     const i = this.playI++, play = playOf(this.plays[i]); this.pt = 0;
     this.board.inning = i >= this.homeFrom ? 7 + (i - this.homeFrom) : Math.min(6, 1 + Math.round(i * 5 / Math.max(1, this.homeFrom - 1)));
@@ -173,7 +204,7 @@ export class GameDay {
 
   /** The day summary: what the gate pays, a bonus for how good the field looked, tonight's card, the league. */
   finish() {
-    if (this.done) return; this.done = true; const sim = this.sim, card = this.card;
+    if (this.done) return; if (this.stretch && !this.stretch.done) this._endStretch(); this.done = true; const sim = this.sim, card = this.card;
     // a doubleheader's first game: the exhibition's gate is paid, the score kept for the summary, then back to work
     if (this.part === 1) { const pay = sim.gatePay(); sim.bucks += pay; this.phase = 'over'; this.caption = ''; sim.betweenGames({ home: this.final.home, away: this.final.away, win: this.final.home > this.final.away, end: sim.gate + DAY.FIRST_GAME, field: this.field, paid: pay }); return; }
     this.board.on = true; this.board.home = this.final.home; this.board.away = this.final.away; this.lights = 1; this.crowd = this.crowdTarget = 0.9; sim.light = 'night';
@@ -181,7 +212,7 @@ export class GameDay {
     let craft = Math.round(Math.max(0, (cf - PAY.craftFrom) / (1 - PAY.craftFrom)) * PAY.craft / 5) * 5; const win = this.final.home > this.final.away, post = card.post ? sim.post : null;
     // a postseason game counts for the series, not the season's record (the all-time record counts everything)
     if (win) sim.record.w++; else sim.record.l++; if (post) { if (win) post.w++; else post.l++; } else if (win) sim.season.w++; else sim.season.l++;
-    const dh = sim.dh, rows = [{ label: 'Jobs done today', v: sim.earned }];
+    const dh = sim.dh, rows = [{ label: sim.tips || (sim.spots || []).some((s) => s.got) ? 'Jobs, tips and finds' : 'Jobs done today', v: sim.earned }];
     if (dh) rows.push({ label: `Exhibition gate · ${dh.win ? 'won' : 'lost'} ${Math.max(dh.home, dh.away)}–${Math.min(dh.home, dh.away)} vs ${card.guest.short}`, v: dh.paid });
     // the gate grows with the park's seats; a postseason night is a full house, twice the gate
     const fans = sim.fans(), gate = sim.gatePay() * (post ? 2 : 1); rows.push({ label: `${post ? 'Postseason gate · a full house' : dh ? 'Gate, game two' : 'Gate'} · ${num(fans)} in the stands`, v: gate });
@@ -191,6 +222,7 @@ export class GameDay {
     if (card.event === 'scout' && this.met) { craft *= 2; rows.push({ label: `Craftsmanship × 2 · the scout noticed${stripes}`, v: craft }); } else rows.push({ label: `Craftsmanship · field ${Math.round(this.field * 100)}%${parched ? ', browned in the heat' : ''}${stripes}`, v: craft });
     if (card.event && card.event !== 'scout') rows.push({ label: this.met ? cardLabel(card) : `${cardLabel(card)} · missed`, v: this.met ? card.bonus : 0 });
     rows.push({ label: `From the blimp · ${'★'.repeat(this.stars)}${'☆'.repeat(3 - this.stars)}`, v: BLIMP[this.stars] });
+    if (this.stretch && this.stretch.tip) rows.push({ label: `Seventh-inning stretch · ${this.stretch.hits} of ${this.stretch.beats.length} words`, v: this.stretch.tip });
     const charm = sim.charm(); if (charm) rows.push({ label: 'Park charm', v: charm });
     const total = rows.reduce((n, r) => n + r.v, 0), paid = total - sim.earned - (dh ? dh.paid : 0); sim.bucks += paid;
     const seasonOver = card.game === SEASON_GAMES && !post, table = sim.standingsAfter(), place = table.findIndex((t) => t.us) + 1, pennant = seasonOver && place === 1;

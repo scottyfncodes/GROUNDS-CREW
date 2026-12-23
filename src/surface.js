@@ -157,6 +157,8 @@ export class Surface {
   /** How long the grass is at a point (0 cut .. 255), and how light it lies (0 dark .. 1 light). Off the grass: 0 and 0.5. */
   roughAt(x, y) { const i = gx(x), j = gy(y); if (i < 0 || j < 0 || i >= GW || j >= GH) return 0; const q = j * GW + i; return this.area[q] >= 1 && this.area[q] <= 3 ? this.rough[q] : 0; }
   toneAt(x, y) { const i = gx(x), j = gy(y); if (i < 0 || j < 0 || i >= GW || j >= GH) return 0.5; const q = j * GW + i; return toneOf(this.lx[q], this.ly[q]); }
+  /** How scuffed the dirt is at a point (0 worked smooth, 255 torn up). */
+  scuffAt(x, y) { const i = gx(x), j = gy(y); return i < 0 || j < 0 || i >= GW || j >= GH ? 0 : this.scuff[j * GW + i]; }
   /** Of the grass cut in an area today, the share you cut. */
   todayShare(areaId) { const { area, stamp } = this; let n = 0, h = 0; for (let q = 0; q < area.length; q += 3) if (area[q] === areaId && stamp[q]) { n++; if (stamp[q] >= HAND) h++; } return n ? h / n : 0; }
   /**

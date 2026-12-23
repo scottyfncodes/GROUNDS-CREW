@@ -105,6 +105,17 @@ export class Sound {
       case 'bump': if (!this.play('thud', 0.35, 0.85)) this.burst(150, 0.15, 0.2); break;
       case 'drivestart': this.tone(NOTE(64), 0.14, 0.04, 'triangle'); this.tone(NOTE(71), 0.2, 0.04, 'triangle', 0.1); break;
       case 'stripe': if (d && d.hand && d.q < 0.5) { this.tone(NOTE(83), 0.35, 0.025); break; } this.tone(NOTE(88), 0.5, 0.035); if (d && d.rolled && !d.first) this.tone(NOTE(100), 0.5, 0.02, 'sine', 0.16); this.tone(NOTE(95), 0.6, 0.03, 'sine', 0.09); if (d && d.first) [88, 93, 97].forEach((n, i) => this.tone(NOTE(n), 0.7, 0.03, 'sine', 0.18 + i * 0.08)); break;
+      case 'toolstart': this.tone(NOTE(67), 0.14, 0.04, 'triangle'); this.tone(NOTE(74), 0.2, 0.04, 'triangle', 0.1); break;
+      // the song your work plays: a soft whistle at first, the organ as the groove comes, the organ's left hand when it is deep
+      case 'note': if (d.level < 2) { this.tone(NOTE(d.note), 0.55, 0.045 + d.level * 0.015, 'triangle', 0, 0.02); if (d.level) this.tone(NOTE(d.note + 12), 0.4, 0.012, 'sine', 0, 0.02); } else { this.organNote(d.note, 0, 0.34, 0.03); if (d.level > 2) { this.organNote(d.note - 12, 0, 0.4, 0.022); this.burst(5200, 0.04, 0.018, 0.02, 2); } }
+        if (d.tip) [88, 95].forEach((n, i) => this.tone(NOTE(n), 0.3, 0.035, 'sine', 0.12 + i * 0.07)); break;
+      case 'groove': [72, 76, 79, 84].slice(0, d.level + 1).forEach((n, i) => this.tone(NOTE(n), 0.35, 0.03, 'triangle', i * 0.06)); break;
+      case 'find': if (d.set) { this.stinger('homer', 0.045); break; } (d.fresh ? [79, 83, 86, 91] : [79, 86]).forEach((n, i) => this.tone(NOTE(n), 0.45, 0.05, 'sine', i * 0.09)); break;
+      case 'pet': this.burst(620, 0.09, 0.22, 0, 3); this.tone(420, 0.09, 0.05, 'sawtooth'); this.burst(700, 0.1, 0.24, 0.2, 3); this.tone(470, 0.1, 0.05, 'sawtooth', 0.2); break;
+      case 'stretch': if (d.on) { this.stinger('rally', 0.04); this.play('cheer', 0.45); } else { this.play('cheer', 0.4 + 0.4 * ((d.hits || 0) / (d.of || 1))); this.clap(22, 0.03); } break;
+      // the park singing: quiet under the organ, which comes in full when you land a word
+      case 'sing': this.tone(NOTE(d.note - 12), d.dur + 0.1, 0.03, 'triangle', 0, 0.04); this.organNote(d.note, 0, d.dur * 0.85, 0.014); break;
+      case 'sung': if (d.q === 'miss') { this.burst(300, 0.06, 0.05); break; } this.organNote(d.note, 0, 0.3, d.q === 'great' ? 0.04 : 0.028); if (d.q === 'great') this.tone(NOTE(d.note + 24), 0.3, 0.025); this.burst(1700, 0.05, 0.09, 0, 1.2); break;
       case 'jobdone': [81, 85, 88, 93].forEach((n, i) => this.tone(NOTE(n), 0.3, 0.05, 'triangle', i * 0.07)); break;
       case 'collect': case 'returned': if (!this.play('thud', 0.25, 1.3)) this.burst(180, 0.12, 0.2); break;
       case 'cancel': this.tone(NOTE(69), 0.14, 0.04, 'triangle'); break;
@@ -136,7 +147,8 @@ export class Sound {
     let mow = 0, reel = 0, scrape = 0, chalk = 0, steps = 0, drag = 0;
     if (!paused) for (const w of sim.workers) { const working = w.state === ST.WORKING && w.working;
       if (isRider(w.equip) && (w.moving || w.state === ST.FINISHING)) mow = Math.max(mow, working ? 1 : 0.55); if (w.equip === 'push' && working) reel = 1; if (w.equip === 'rake' && working) scrape = 1; if (w.equip === 'mat' && working) drag = 1; if (w.equip === 'chalker' && working) chalk = 1; if (w.moving && !isRider(w.equip)) steps++; }
-    const now = this.ctx.currentTime, e = this.loops.engine, dv = !paused && sim.drive;
+    const now = this.ctx.currentTime, e = this.loops.engine, tool = !paused && sim.drive && sim.drive.tool ? sim.drive : null, dv = !paused && !tool && sim.drive;
+    if (tool) { if (tool.slot === 'push') reel = Math.max(reel, tool.load); else if (tool.slot === 'chalker') chalk = chalk || (tool.load > 0.05 ? 1 : 0); else if (tool.slot === 'rake') scrape = Math.max(scrape, tool.load * 1.2); else drag = Math.max(drag, tool.load * 1.5); if (tool.boss.moving) steps++; }
     // your own mower: pitch follows the road speed, the engine leans into it under throttle and bogs a little in long grass
     let blade = 0; if (dv) { const sp = Math.min(1, Math.abs(dv.v) / FEEL.DRIVE_MAX), thr = dv.input ? 1 : 0; this._set('engine', 0.2 + sp * 0.08 + thr * 0.03, 0.12); if (e) e.s.playbackRate.setTargetAtTime(0.78 + sp * 0.6 - dv.load * 0.09 + Math.sin(now * 2.7) * 0.012, now, 0.12);
       blade = dv.blades ? 0.025 + dv.load * 0.075 : 0; const bl = this.loops.blade; if (bl) bl.f.frequency.setTargetAtTime(1100 + dv.load * 1500, now, 0.08); }

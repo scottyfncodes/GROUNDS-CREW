@@ -9,6 +9,8 @@ import { patternLay, SPRINKLERS } from './routes.js';
 import { toneAt } from './design.js';
 import { GUIDE_AXES } from './drive.js';
 import { ST, isRider } from './sim.js';
+import { drawFind, drawGlint, drawNote, drawDog, drawGnome, drawStatue, drawStrings, Dog, leftover } from './keepsakes.js';
+import { findOf } from './finds.js';
 import { CHARS, heightOf, drawPerson, drawRider, drawPush, drawChalker, drawHose, drawRakeParked, drawBird, drawCat, bakeCanopy, plotter } from './sprites.js';
 
 const K = 0.8;                                          // ground foreshortening of the oblique view
@@ -25,6 +27,7 @@ export class Renderer {
     this.cam = { x: 0, y: 190, s: 0.74 }; this.director = true; this.speed = 1; this.cat = { state: 'off', t: 18, a: 0, dir: 1, step: 0 }; this.walkers = []; this.walkT = 0; this.fw = []; this.teams = {}; this.to = { ...this.cam }; this.home = { ...this.cam }; this.insets = { top: 60, bottom: 100 }; this.follow = null; this.userMoved = false; this.driveZ = 1; this.driveOff = [0, 0]; this.finger = null; this.hold = null;
     this.L = { morning: 1, afternoon: 0, golden: 0, night: 0 }; this.lamps = 0;
     this.parts = []; this.sparks = []; this.sheens = []; this.flash = 0; this.floats = []; this.routeFx = null; this.hint = null; this.preview = null; this.selected = null; this.overlays = {};
+    this.tunes = []; this.pops = []; this.dog = new Dog(); this.left = null; this.leftT = 0;
     this.dpr = 1; this.slow = 0; this.t = 0; this.reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this._scenery(); this.resize();
   }
@@ -62,7 +65,7 @@ export class Renderer {
     const avail = Math.max(160, this.vh - this.insets.top - this.insets.bottom), s = clamp(Math.min(this.vw / bw, avail / (bh * K)), this.home.s, Math.max(this.home.s, Math.min(this.home.s * 2.4, 1.9)));   // close on a phone, never a wall of pixels on a big screen
     this.to = { x: clamp((x0 + x1) / 2, -215, 215), y: clamp((y0 + y1) / 2 + 6, -20, 360), s }; return true;
   }
-  clearFx() { this.parts.length = this.sparks.length = this.sheens.length = this.floats.length = 0; this.routeFx = null; }
+  clearFx() { this.tunes.length = this.pops.length = this.parts.length = this.sparks.length = this.sheens.length = this.floats.length = 0; this.routeFx = null; }
   /** Jump the camera to where it is heading (used after time is skipped). */
   snap() { if (this.follow) { const w = this.sim.worker(this.follow); if (w) { this.to.x = w.x; this.to.y = w.y + 14; this.to.s = Math.max(this.to.s, this.home.s * 1.9); } } this.cam = { ...this.to }; }
   panBy(dx, dy) { if (this.sim.drive && this.sim.drive.phase !== 'home') { this.driveOff[0] = clamp(this.driveOff[0] - dx / this.cam.s, -160, 160); this.driveOff[1] = clamp(this.driveOff[1] + dy / (this.cam.s * K), -160, 160); return; } this.follow = null; this.userMoved = true; this.to.x = clamp(this.to.x - dx / this.cam.s, -270, 270); this.to.y = clamp(this.to.y + dy / (this.cam.s * K), -110, 450); this.cam.x = this.to.x; this.cam.y = this.to.y; }
@@ -128,7 +131,14 @@ export class Renderer {
   // ---- effects -----------------------------------------------------------------------------------------
 
   puff(x, y, z, color, n, spread, up, life) { if (this.parts.length > 260) return; for (let i = 0; i < n; i++) this.parts.push({ x: x + (Math.random() - 0.5) * spread, y: y + (Math.random() - 0.5) * spread, z, vx: (Math.random() - 0.5) * 9, vy: (Math.random() - 0.5) * 9, vz: up * (0.5 + Math.random()), life: life * (0.6 + Math.random() * 0.6), max: life, c: color, s: 1 }); }
+  /** Biscuit's box on screen, for a pat; and the find lying nearest a tap, if one shows. */
+  dogAt(px, py) { if (!this.sim.gift('biscuit')) return false; const u = Math.max(1.4, FEEL.SPRITE_FT * this.cam.s * 0.8), x = this.sx(this.dog.x), y = this.sy(this.dog.y) - 4 * u; return Math.hypot(px - x, py - y) < Math.max(22, 7 * u); }
+  findAt(px, py) { return (this.sim.spots || []).find((s) => !s.got && this.sim.spotShown(s) && Math.hypot(this.sx(s.x) - px, this.sy(s.y) - py) < 28) || null; }
   on(type, d) {
+    if (type === 'note') { this.side = -(this.side || 1); this.tunes.push({ x: d.x + this.side * (11 + Math.random() * 5), y: d.y, z: 14, t: 0, level: d.level, side: this.side }); if (this.tunes.length > 14) this.tunes.shift(); if (d.tip) this.floats.push({ x: d.x, y: d.y, z: 30, t: 0, text: `+${d.tip} tip` }); }
+    if (type === 'find') { this.pops.push({ art: d.find.art, x: d.x, y: d.y, t: 0 }); this.puff(d.x, d.y, 4, d.fresh ? PAL.brassYellow : PAL.vintageCream, d.fresh ? 16 : 8, 10, 18, 1); }
+    if (type === 'pet') { this.dog.petT = 1.6; this.puff(this.dog.x, this.dog.y, 14, '#e48fb0', 6, 8, 12, 0.9); }
+    if (type === 'toolstart') { this.driveZ = 1; this.driveOff = [0, 0]; this.follow = null; this.userMoved = false; }
     if (type === 'stripe' && d.hand) { const p = d.seg.lane[d.seg.lane.length >> 1], q = d.q; this.floats.push({ x: p[0], y: p[1], z: 12, t: 0, text: d.first ? 'First stripe!' : q >= 0.9 ? 'True!' : q >= 0.75 ? 'Nice line' : q >= 0.5 ? 'Bit wavy' : 'Wobbly', big: !!d.first }); }
     if (type === 'bump') this.puff(d.x, d.y, 2, '#d9b38c', 6, 6, 8, 0.6);
     if (type === 'stripe') { if (d.job.type === 'mow') { if (this.sheens.length > 2) this.sheens.shift(); this.sheens.push({ seg: d.seg, t: 0, first: d.first || d.rolled }); if (d.first && !d.hand) this.floats.push({ x: d.seg.lane ? d.seg.lane[d.seg.lane.length >> 1][0] : (d.seg.a[0] + d.seg.b[0]) / 2, y: d.seg.lane ? d.seg.lane[d.seg.lane.length >> 1][1] : (d.seg.a[1] + d.seg.b[1]) / 2, z: 10, t: 0, text: 'First stripe!', big: true }); } if (this.sparks.length > 3) this.sparks.shift(); if (!d.seg.lane) this.sparks.push({ a: d.seg.b, b: d.seg.a, t: 0, chalk: d.job.type === 'chalk' }); }
@@ -185,8 +195,8 @@ export class Renderer {
         if (!this.hold) this.hold = [(bx - c.x) * c.s, (by - c.y) * c.s * K];
         c.x = bx - this.hold[0] / c.s; c.y = by - this.hold[1] / (c.s * K); this.to = { x: c.x, y: c.y, s: c.s }; locked = true; this.driveOff = [0, 0];
       } else {
-        this.hold = null; const lead = 10 + 34 * sp, base = this.home.s * FEEL.DRIVE_ZOOM * this.driveZ;
-        this.to = still ? { x: clamp(lerp(bx, 0, 0.3), -215, 215) + this.driveOff[0], y: clamp(lerp(by, 250, 0.3), -20, 380) + this.driveOff[1], s: Math.max(this.home.s, base * 0.72) }
+        this.hold = null; const lead = 10 + 34 * sp, base = this.home.s * (dv.tool ? dv.tool.zoom * 1.25 : FEEL.DRIVE_ZOOM) * this.driveZ, mid = dv.tool ? AREAS[dv.area].focus : [0, 250];
+        this.to = still ? { x: clamp(lerp(bx, mid[0], 0.3), -215, 215) + this.driveOff[0], y: clamp(lerp(by, mid[1], 0.3), -20, 380) + this.driveOff[1], s: Math.max(this.home.s, base * 0.72) }
           : { x: clamp(bx + b.heading[0] * lead, -250, 250) + this.driveOff[0], y: clamp(by + b.heading[1] * lead * 0.85 + 8, -40, 420) + this.driveOff[1], s: base * (1 - 0.1 * sp) };
       }
       this.riding = true;
@@ -200,6 +210,8 @@ export class Renderer {
     const gd = sim.gameday, lampsT = gd ? gd.lights : 0; this.lamps += (lampsT - this.lamps) * Math.min(1, dt * 12);
     const sv = [0, 0, 0]; for (const k of LIGHTS) for (let i = 0; i < 3; i++) sv[i] += SHADOW[k][i] * L[k];
     this.surface.flush();
+    if ((this.leftT -= dt) <= 0) { this.leftT = 0.4; this.left = leftover(sim); }
+    if (sim.gift('biscuit') && simDt > 0) this.dog.tick(simDt, sim);
 
     if (dv && this.riding) { const b = dv.boss; this._mower = [lerp(b.px, b.x, alpha), lerp(b.py, b.y, alpha)]; } else this._mower = null;
     const s = c.s, u = FEEL.SPRITE_FT * s, X = (x) => this.vw / 2 + (x - c.x) * s, cy = this.cyS, Y = (y, z = 0) => cy - (y - c.y) * s * K - z * s;
@@ -260,6 +272,9 @@ export class Renderer {
     const gl = linePt(hash2(dseed, 3, 2) > 0.5 ? 1 : -1, 120 + hash2(dseed, 4, 2) * 60, 26), r1 = plotter(g, X(gl[0]), Y(gl[1]), u, false); r1(0, 0, 2, 2, PAL.weatheredWood); r1(0, 1, 1, 1, '#6b4a32');
     const r2 = plotter(g, X(17), Y(-17), u, false); r2(0, 0, 2, 2, PAL.vintageCream); r2(0, 2, 2, 1, PAL.chalkWhite); r2(0, 1, 2, 1, PAL.fadedNavy);
 
+    // the lost and found: what the cut grass and the worked dirt have turned up
+    if (sim.mode === 'day') for (const f of sim.spots || []) if (!f.got && sim.spotShown(f)) drawGlint(g, findOf(f.id).art, X(f.x), Y(f.y), u, t + f.x, this.reduced);
+
     // cloud shadows drifting over the model (daylight only)
     const day = L.morning + L.afternoon + L.golden * 0.5; if (day > 0.05 && !this.reduced) { g.save(); path(this.lot); g.closePath(); g.clip(); g.fillStyle = `rgba(40,60,80,${0.06 * day})`; for (const cl of this.clouds) { cl.x += cl.v * dt; if (cl.x > 520) cl.x = -520; g.beginPath(); g.ellipse(X(cl.x), Y(cl.y), cl.r * s, cl.r * s * 0.5, 0, 0, 6.3); g.fill(); g.beginPath(); g.ellipse(X(cl.x + cl.r * 0.7), Y(cl.y + 30), cl.r * 0.7 * s, cl.r * s * 0.34, 0, 0, 6.3); g.fill(); } g.restore(); }
 
@@ -309,6 +324,7 @@ export class Renderer {
       g.fillStyle = PAL.brickRed; g.fillRect(X(-30), Y(-132, pz + 14.5), 60 * s, 1.6 * s); g.fillStyle = PAL.warmCharcoal; g.fillRect(X(20) - 0.4 * s, Y(-126, pz + 28), 0.8 * s, 14 * s);
       for (let i = 0; i < 4; i++) { const wv = this.reduced ? 0 : Math.sin(t * 3.1 - i) * 0.5 * s; g.fillStyle = i & 1 ? PAL.vintageCream : PAL.fadedNavy; g.fillRect(X(20) + (0.4 + i * 2.4) * s, Y(-126, pz + 28) + wv, 2.5 * s, 6 * s); } }
 
+    if (sim.gift('lights')) drawStrings(g, X, Y, s, sim.upgrades.upperdeck ? this.upperRim : this.standRim, sim.upgrades.upperdeck ? 52 : 26, 0, t, this.reduced);
     // everything upright, far to near
     const list = this.uprights.concat(actors); list.sort((a, b) => b.y - a.y);
     for (const o of list) this._upright(o, { g, X, Y, s, u, t, L, box, poly, dt });
@@ -324,7 +340,12 @@ export class Renderer {
     if (this.blimpOn && L.night > 0.3) { const b = this.blimpAt; for (const [dx, c] of [[-30, '#ff5a4a'], [30, '#7dffa0']]) if (Math.sin(t * 3 + dx) > 0.2) { g.globalCompositeOperation = 'lighter'; g.fillStyle = c; g.beginPath(); g.arc(X(b.x + dx), Y(b.y, b.z), 2.4 * s, 0, 6.3); g.fill(); g.globalCompositeOperation = 'source-over'; } }
     if (this.fw.length) { g.globalCompositeOperation = 'lighter'; for (let i = this.fw.length - 1; i >= 0; i--) { const p = this.fw[i]; p.life -= dt; if (p.life <= 0) { this.fw.splice(i, 1); continue; } p.x += p.vx * dt; p.z += p.vz * dt; p.vz -= 18 * dt; p.vx *= 0.985; p.vz *= 0.985; g.globalAlpha = Math.min(1, p.life / 1.2); g.fillStyle = p.c; const ps = Math.max(1.5, 1.6 * s); g.fillRect(X(p.x) - ps / 2, Y(p.y, p.z) - ps / 2, ps, ps); } g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
 
+    // the string lights glow over the evening, not under it
+    if (sim.gift('lights') && L.golden + L.night > 0.05) drawStrings(g, X, Y, s, sim.upgrades.upperdeck ? this.upperRim : this.standRim, sim.upgrades.upperdeck ? 52 : 26, Math.min(1, L.golden * 0.8 + L.night), t, this.reduced);
     // readable things on top of the light
+    if (this.left) this._chevron(g, X(this.left[0]), Y(this.left[1]), t);
+    for (let i = this.tunes.length - 1; i >= 0; i--) { const n = this.tunes[i]; n.t += dt; if (n.t > 1.5) { this.tunes.splice(i, 1); continue; } drawNote(g, X(n.x) + (this.reduced ? 0 : n.side * n.t * 12 + Math.sin(n.t * 5) * 3), Y(n.y, n.z) - n.t * 34, Math.max(1.8, u * 0.75), n.level, clamp((1.5 - n.t) * 1.6, 0, 1)); }
+    for (let i = this.pops.length - 1; i >= 0; i--) { const p = this.pops[i]; p.t += dt; if (p.t > 1.3) { this.pops.splice(i, 1); continue; } const k = Math.min(1, p.t / 0.28), size = Math.max(3, u * 1.1) * (k < 1 ? 0.4 + k * 0.85 : 1.25 - Math.min(0.25, (p.t - 0.28) * 1.4)); g.globalAlpha = clamp((1.3 - p.t) * 3, 0, 1); drawFind(g, p.art, X(p.x), Y(p.y) - 26 * k - size * 4, size); g.globalAlpha = 1; }
     if (this.stickOn && this.stickOn()) this._stick(g, X, Y);
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
     for (let i = this.floats.length - 1; i >= 0; i--) { const f = this.floats[i], life = f.big ? 2.4 : 1.5; f.t += dt; if (f.t > life) { this.floats.splice(i, 1); continue; } g.font = `${f.big ? Math.max(20, 15 * s) : Math.max(12, 9 * s)}px "Alfa Slab One", serif`; g.globalAlpha = clamp((life - f.t) * 2, 0, 1); const pop = f.big ? 1 + Math.max(0, 0.25 - f.t) * 1.2 : 1, fx = f.big ? clamp(X(f.x), 96, this.vw - 96) : X(f.x), fy = Math.max(96, Y(f.y, f.z + f.t * (f.big ? 7 : 16))); g.lineWidth = f.big ? 5 * pop : 3; g.strokeStyle = PAL.fadedNavy; g.strokeText(f.text, fx, fy); g.fillStyle = PAL.brassYellow; g.fillText(f.text, fx, fy); } g.globalAlpha = 1;
@@ -336,11 +357,13 @@ export class Renderer {
   _actors(alpha) {
     const sim = this.sim, out = [];
     for (const w of sim.workers) out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: isRider(w.equip) ? 9 : 4.5, sh: 14 });
-    if (sim.drive) { const w = sim.drive.boss; out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: 9, sh: 14 }); }
+    if (sim.drive) { const w = sim.drive.boss; out.push({ kind: 'worker', w, x: lerp(w.px, w.x, alpha), y: lerp(w.py, w.y, alpha), sr: sim.drive.tool ? 4.5 : 9, sh: 14 }); if (w.equip === 'mat') out.push({ kind: 'mat', x: lerp(sim.drive.px ?? sim.drive.mx, sim.drive.mx, alpha), y: lerp(sim.drive.py ?? sim.drive.my, sim.drive.my, alpha) + 0.01, w, tow: [lerp(w.px, w.x, alpha), lerp(w.py, w.y, alpha)], sr: 6, sh: 1 }); }
+    if (sim.gift('biscuit')) out.push({ kind: 'dog', x: this.dog.x, y: this.dog.y, sr: 3, sh: 6 });
+    if (sim.gift('gnome')) out.push({ kind: 'gnome', x: -178, y: 134, sr: 2.4, sh: 8 }); if (sim.gift('statue')) out.push({ kind: 'statue', x: -88, y: 428, sr: 6, sh: 20 });
     // the old red rider stays in the yard once the green one is bought; a mower being mounted is drawn with its driver
     for (const e in NAV.park) { if (e === 'rider2' && !sim.upgrades.mower) continue; const h = sim.equip[e], hw = h && h !== 'boss' ? sim.worker(h) : null;
       if (!h || (hw && !hw.equip && !(isRider(e) && hw.state === ST.COLLECT && hw.timer < FEEL.COLLECT_TIME * 0.5))) out.push({ kind: 'parked', e, x: NAV.park[e][0], y: NAV.park[e][1], sr: isRider(e) ? 9 : 3, sh: 8 }); }
-    for (const w of sim.workers) if (w.equip === 'mat') { const hx = w.heading[0], hy = w.heading[1]; out.push({ kind: 'mat', x: lerp(w.px, w.x, alpha) - hx * 7.5, y: lerp(w.py, w.y, alpha) - hy * 7.5 + 0.01, w, sr: 5, sh: 1 }); }
+    for (const w of sim.workers) if (w.equip === 'mat') { const hx = w.heading[0], hy = w.heading[1], wx0 = lerp(w.px, w.x, alpha), wy0 = lerp(w.py, w.y, alpha); out.push({ kind: 'mat', x: wx0 - hx * 7.5, y: wy0 - hy * 7.5 + 0.01, w, tow: [wx0, wy0], sr: 5, sh: 1 }); }
     if (sim.gameday) { for (const a of sim.gameday.actors) out.push({ kind: 'player', a, x: lerp(a.px, a.x, alpha), y: lerp(a.py, a.y, alpha), sr: 3.6, sh: 11 }); const b = sim.gameday.ball; if (b) out.push({ kind: 'ball', x: b.x, y: b.y, z: b.z }); }
     for (const b of this.birds) out.push({ kind: 'bird', b, x: b.x, y: b.y - 0.5, sr: 1.5, sh: b.z * 0.3 });
     if (this.cat.state !== 'off') { const r = fenceR(this.cat.a) + 0.5; out.push({ kind: 'cat', x: Math.sin(this.cat.a) * r, y: Math.cos(this.cat.a) * r - 0.4, sr: 1.4, sh: WALL_H }); }
@@ -403,7 +426,10 @@ export class Renderer {
       case 'walker': { const f = o.f, fu = Math.max(1.6, u * 1.1), fx = X(o.x), fy = Y(o.y), b = (Math.floor(f.step / 2.5) & 1) * fu * 0.5; g.fillStyle = f.c; g.fillRect(fx - fu / 2, fy - fu * 2.2 - b, fu, fu * 1.5); g.fillStyle = f.skin; g.fillRect(fx - fu * 0.4, fy - fu * 3 - b, fu * 0.8, fu * 0.8); g.fillStyle = PAL.warmCharcoal; g.fillRect(fx - fu / 2, fy - fu * 0.7, fu * 0.4, fu * 0.7 - b); g.fillRect(fx + fu * 0.1, fy - fu * 0.7 + b, fu * 0.4, fu * 0.7 - b); break; }
       case 'cart': { const r = plotter(g, X(o.x), Y(o.y), u, false); r(-4, 2, 8, 2, PAL.weatheredWood); r(-4, 4, 1, 2, PAL.weatheredWood); r(3, 4, 1, 2, PAL.weatheredWood); r(-3, 0, 2, 2, PAL.warmCharcoal); r(1, 0, 2, 2, PAL.warmCharcoal); r(4, 3, 3, 1, '#6b4a32'); r(-2, 4, 3, 1, PAL.tree); break; }
       case 'parked': { const x = X(o.x), y = Y(o.y); if (isRider(o.e)) drawRider(g, x, y, u, { view: 'side', pro: o.e === 'rider' && sim.upgrades.mower }); else if (o.e === 'push') drawPush(g, x - 8 * u, y, u, {}); else if (o.e === 'chalker') drawChalker(g, x - 8 * u, y, u, {}); else if (o.e === 'rake') drawRakeParked(g, x, y, u); else if (o.e === 'hose') drawHose(g, x - 8 * u, y, u, {}); else this._mat(g, x, y, u, sim.upgrades.mat, true); break; }
-      case 'mat': { this._mat(g, X(o.x), Y(o.y), u, sim.upgrades.mat, Math.abs(o.w.heading[0]) > 0.5); g.strokeStyle = '#6b4a32'; g.lineWidth = Math.max(1, u * 0.5); g.beginPath(); g.moveTo(X(o.x), Y(o.y)); g.lineTo(X(o.x + o.w.heading[0] * 7.5) - o.w.face * 3 * u, Y(o.y + o.w.heading[1] * 7.5, 9)); g.stroke(); break; }
+      case 'mat': { this._mat(g, X(o.x), Y(o.y), u, sim.upgrades.mat, Math.abs(o.w.heading[0]) > 0.5); g.strokeStyle = '#6b4a32'; g.lineWidth = Math.max(1, u * 0.5); g.beginPath(); g.moveTo(X(o.x), Y(o.y)); g.lineTo(X(o.tow[0]) - o.w.face * 3 * u, Y(o.tow[1], 9)); g.stroke(); break; }
+      case 'dog': { const d = this.dog, du = Math.max(1.4, u * 0.8), y = Y(o.y) - (d.petT > 0 && !this.reduced ? Math.abs(Math.sin(d.petT * 9)) * 3 * du : 0); drawDog(g, X(o.x), y, du, { flip: d.flip, sit: !d.moving, moving: d.moving, step: d.step, wag: Math.sin(t * 11) > 0 }); if (d.nose) this._bubble(g, X(o.x), y - 9 * du, 'Woof!', Math.sin(t * 1.6) > 0.2 ? 2 : 0); break; }
+      case 'gnome': drawGnome(g, X(o.x), Y(o.y), u * 0.7); break;
+      case 'statue': drawStatue(g, X(o.x), Y(o.y), u * 0.8); break;
       case 'worker': this._worker(g, o, X, Y, u, t); break;
       case 'player': { const a = o.a, ch = this._team(a.team), pose = a.moving ? 'stand' : a.pose === 'swing' ? 'swing' : a.pose === 'throw' ? 'throw' : a.role === 'BAT' && Math.abs(a.x + 7) < 1 ? 'bat' : 'stand'; drawPerson(g, X(o.x), Y(o.y), u * 0.9, ch, pose, { flip: a.face < 0, moving: a.moving, step: a.step, t }); break; }
       case 'ball': { const bs = Math.max(2, u * 0.9); g.fillStyle = '#ffffff'; g.fillRect(X(o.x) - bs / 2, Y(o.y, o.z) - bs / 2, bs, bs); break; }
@@ -415,7 +441,7 @@ export class Renderer {
   _worker(g, o, X, Y, u, t) {
     const w = o.w, sim = this.sim, ch = CHARS[w.id], x = X(o.x), hop = w.hop > 0 ? Math.sin(w.hop * Math.PI) * 3 * u : 0, y = Y(o.y) - hop, flip = w.face < 0;
     const hy = w.heading[1], view = w.moving && Math.abs(hy) > 0.82 ? (hy > 0 ? 'up' : 'down') : 'side';
-    const has = w.equip, cheer = w.cheer > 0, working = w.state === ST.WORKING && w.working, opt = { flip, moving: w.moving, step: w.step, t: t + w.x * 0.01, view };
+    const has = w.equip, cheer = w.cheer > 0, working = (w.state === ST.WORKING || w.id === 'boss') && w.working, opt = { flip, moving: w.moving, step: w.step, t: t + w.x * 0.01, view };
     const mounting = w.state === ST.COLLECT && w.job && w.job.type === 'mow' && w.job.worker === w && isRider(w.job.equip) && sim.equip[w.job.equip] === w.id && w.timer < FEEL.COLLECT_TIME * 0.5;
     if (isRider(has) || mounting) {
       // the machine turns smoothly through the lane ends instead of snapping round
@@ -453,8 +479,15 @@ export class Renderer {
     g.restore();
   }
 
+  /** Points at the last patch: over it when it is on screen, at the edge toward it when it is not. */
+  _chevron(g, x, y, t) {
+    const top = this.insets.top + 20, bot = this.vh - this.insets.bottom - 24, cx = clamp(x, 24, this.vw - 24), cy = clamp(y, top, bot), off = Math.hypot(cx - x, cy - y) > 4, bob = this.reduced ? 0 : Math.sin(t * 5) * 4, r = 11;
+    g.save(); g.translate(cx, off ? cy : cy - 18 + bob); if (off) { g.rotate(Math.atan2(y - cy, x - cx) - Math.PI / 2); g.translate(0, bob); } g.lineJoin = 'round'; g.beginPath(); g.moveTo(-r, -r * 0.7); g.lineTo(r, -r * 0.7); g.lineTo(0, r * 0.8); g.closePath(); g.lineWidth = 5; g.strokeStyle = PAL.fadedNavy; g.stroke(); g.fillStyle = PAL.brassYellow; g.fill(); g.restore();
+  }
+
   /** A little speech board above a groundskeeper's head. */
   _bubble(g, x, y, text, t) {
+    if (t <= 0) return;
     if (x < -10 || x > this.vw + 10 || y < 0 || y > this.vh) return;
     const a = Math.min(1, t * 3, (3.2 - (3.2 - t)) * 3); g.save(); g.globalAlpha = Math.min(1, a); g.font = '600 13px "Barlow Condensed", sans-serif'; const w = Math.ceil(g.measureText(text).width) + 14, h = 22;
     const bx = Math.round(Math.max(8, Math.min(this.vw - w - 8, x - w / 2))), by = Math.round(Math.max(this.insets.top + 4, y - h - 6));
@@ -499,10 +532,16 @@ export class Renderer {
     for (let i = this.walkers.length - 1; i >= 0; i--) { const f = this.walkers[i], dx = f.to[0] - f.x, dy = f.to[1] - f.y, d = Math.hypot(dx, dy), go = f.sp * simDt; if (d <= go || !gd) { this.walkers.splice(i, 1); continue; } f.x += dx / d * go; f.y += dy / d * go; f.step += go; }
   }
 
+  /** What your own hand tool kicks up: dust off the mat and the rake, clippings off the reel, chalk off the wheel. */
+  _toolDust(dv, dt) {
+    if (dv.load <= 0.04) return; const n = dt * (8 + 34 * dv.load), w = dv.boss, h = w.heading, m = dv.slot === 'mat', x = m ? dv.mx : w.x + h[0] * (dv.slot === 'rake' ? 4 : 6), y = m ? dv.my : w.y + h[1] * (dv.slot === 'rake' ? 4 : 6);
+    for (let k = 0; k < 2 && Math.random() < n - k; k++) { if (dv.slot === 'push') this.puff(x, y, 2.5, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 1, 9, 12, 0.9); else if (dv.slot === 'chalker') this.puff(x, y, 1, '#ffffff', 1, 4, 5, 0.6); else this.puff(x, y, 1, '#e3bd94', 1, m ? 13 : 7, 7, 0.9); }
+  }
   /** Clippings, dust and chalk follow the tools; birds go about their business. */
   _emit(dt, simDt) {
     const sim = this.sim, dv = sim.drive;
-    if (dv && simDt > 0) { const w = dv.boss, hx = w.heading[0], hy = w.heading[1];
+    if (dv && dv.driving && simDt > 0 && sim.groove.level >= 3 && Math.random() < dt * 9) this.puff(dv.x - dv.boss.heading[0] * 9, dv.y - dv.boss.heading[1] * 9, 8, PAL.brassYellow, 1, 12, 10, 0.9);   // deep in the groove, it sparkles
+    if (dv && dv.tool && simDt > 0) this._toolDust(dv, dt); else if (dv && simDt > 0) { const w = dv.boss, hx = w.heading[0], hy = w.heading[1];
       if (w.moving && Math.random() < dt * 4) this.puff(w.x - hx * 7, w.y - hy * 7, 12, 'rgba(120,116,110,.55)', 1, 1, 7, 0.9);
       // the deck throws clippings out of the chute on its right, more when the grass is long
       if (dv.blades && dv.v > 3) { const n = dt * (6 + 70 * dv.load); for (let k = 0; k < 3 && Math.random() < n - k; k++) { const side = 9 + Math.random() * 6; this.puff(w.x + hy * side - hx * 2, w.y - hx * side - hy * 2, 3, Math.random() < 0.5 ? PAL.sunlit : '#b9d98a', 1, 4, 9 + dv.load * 10, 0.7 + dv.load * 0.5); } } }

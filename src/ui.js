@@ -5,6 +5,10 @@ import { AREAS } from './geometry.js';
 import { JOBS, JOB_OF_AREA, ST, isRider, SPLIT_GUIDE, localDate, dailyPrompt } from './sim.js';
 import { STAMPS, stamp, emptyDesign, countCells, PAINTABLE, COLS, ROWS, cellCenter, History, letters, cleanLetters, shareCode, readShare, unpackDesign, flatten, LETTERS_MAX, NAME_MAX } from './design.js';
 import { region, RG } from './geometry.js';
+import { TOOLS, TOOL_OF, HAND_PACE } from './hand.js';
+import { FINDS, SETS, setCount, setDone } from './finds.js';
+import { drawFind } from './keepsakes.js';
+import { GROOVE } from './song.js';
 import { makePostcard, sharePostcard } from './postcard.js';
 
 const $ = (id) => document.getElementById(id);
@@ -45,6 +49,8 @@ export class UI {
     click('settings', () => this.toggle('settings')); click('pause', () => g.togglePause()); click('speed', () => g.cycleSpeed());
     click('open-gates', () => this.gates()); click('d-park', () => g.park()); click('d-guide', () => { const d = g.sim.drive; if (d) d.showGuide = !d.showGuide; }); click('today', () => { this.hideCard(); this.open('tasks'); }); click('skip', () => g.skipGame()); click('recenter', () => { const m = $('recenter').dataset.mode; if (m === 'wide') g.setDirector(false); else if (m === 'follow') g.setDirector(true); else g.renderer.reset(); });
     $('crewstrip').addEventListener('click', (e) => { const b = e.target.closest('[data-w]'); if (!b) return; g.sound.unlock(); g.sound.click(); const w = g.sim.worker(b.dataset.w); if (!w) return; if (w.state === ST.IDLE) this.open('tasks', { worker: w.id }); else this.openWorker(w.id); });
+    $('next').addEventListener('click', (e) => { const b = e.target.closest('[data-key]'); if (!b || b.disabled) return; g.sound.unlock(); g.sound.click(); const { who, key } = b.dataset; if (who === 'you') { if (key === 'mow:outfield') g.drive(g.sim.patterns.outfield); else g.hand(key); } else { const res = g.sim.assign(who, key); if (!res.ok) this.toast(res.reason); else g.saveSoon(); } });
+    click('finds', () => this.toggle('finds')); click('findcard', () => { $('findcard').hidden = true; this.findT = 0; if (!driving()) this.open('finds'); }); const driving = () => g.sim.drive && g.sim.drive.phase !== 'home';
     $('sheet').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; g.sound.unlock(); g.sound.click(); this.act(b.dataset.act, b.dataset.arg); });
     // what is typed into the drawing table's fields is kept in the sheet's context, so redrawing the sheet never loses it
     $('sheet').addEventListener('input', (e) => { const t = e.target, c = this.ctx || {}; if (t.id === 'volume') g.setVolume(t.value / 100); else if (t.id === 'd-name') c.name = t.value; else if (t.id === 'd-letters') c.letters = t.value; else if (t.id === 'd-paste') { c.paste = t.value; c.msg = null; } });
@@ -53,7 +59,7 @@ export class UI {
     this.bindPad();
     addEventListener('keydown', (e) => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; const k = e.key;
       if (g.sim.mode === 'title' && (k === ' ' || k === 'Enter')) { e.preventDefault(); g.sound.unlock(); g.start(); return; }
-      if (k === 'Escape') this.close(); else if (k === ' ') { e.preventDefault(); g.togglePause(); } else if (k === '1' || k === '2' || k === '4') g.setSpeed(+k); else if (k === '0') g.renderer.reset();
+      if (k === 'Escape') this.close(); else if (k === ' ') { e.preventDefault(); if (!e.repeat && !g.sing()) g.togglePause(); } else if (k === '1' || k === '2' || k === '4') g.setSpeed(+k); else if (k === '0') g.renderer.reset();
       else if (g.sim.mode === 'day' && !e.target.closest('button, a')) { const kk = k.toLowerCase(); if (k === 'Enter' || kk === 't') this.toggle('tasks'); else if (kk === 'c') this.toggle('crew'); else if (kk === 's') this.toggle('shop'); else if (kk === 'g') this.gates(); }
       else if (g.sim.mode === 'summary' && k === 'Enter') g.nextDay(); else if (g.sim.mode === 'gameday' && k === 'Enter') g.skipGame(); });
   }
@@ -112,10 +118,13 @@ export class UI {
         if (split) h += `<button class="enamel" type="button" data-act="split">Split it with ${esc(who.name)}</button><p class="sub center">You drive one way on the green mower, ${esc(who.name)} the other way on the red one.</p>`;
         h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why ? 'Send the crew' : send}</button><button class="enamel${split ? ' enamel--quiet' : ''}" type="button" data-act="drive" ${dwhy ? 'disabled' : ''}>${split ? 'Drive it all' : 'Drive it'}</button></div>`;
         if (dwhy || why) h += `<p class="why">${esc(dwhy || why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; else if (def.patterned && sim.tutorial < 5) h += `<p class="sub center">Driving yourself, the pattern shows as faint guide lines.</p>`; }
+      else if (TOOL_OF[key]) { const hwhy = sim.handBlocked(key), T = TOOLS[TOOL_OF[key]];   // a hand job: send somebody, or pick the tool up yourself
+        if (sim._yours(key)) h += `<p class="sub center">You are on it.</p>`; else { h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? 'Send the crew' : `Send ${esc(who.name)}`}</button><button class="enamel" type="button" data-act="hand" ${hwhy ? 'disabled' : ''}>${T.verb} it</button></div>`; if (hwhy && why) h += `<p class="why">${esc(hwhy)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; } }
       else { h += `<button class="enamel" type="button" data-act="assign" ${why ? 'disabled' : ''}>${why || !who ? esc(def.label) : `Send ${esc(who.name)}`}</button>`; if (why) h += `<p class="why">${esc(why)}.</p>`; else if (sim.paid[key]) h += `<p class="sub center">Already paid for today. Do it again for the love of it.</p>`; }
       if (!active && v < 0.97 && c.pattern !== 'design') h += `<p class="cost">${this.costLine(key, who, def.patterned ? c.pattern : null)}</p>`;
     } else if (this.kind === 'design') {
       h += this.designSheet(sim, c, cond);
+    } else if (this.kind === 'finds') { h += this.findsSheet(sim);
     } else if (this.kind === 'daily') {
       // the daily blimp's result: how it came out, the postcard, and another go or back to the park
       const d = sim.daily, done = d && d.done, rec = this.game.dailyResult || {}; if (!done) { this.kind = null; return; }
@@ -146,7 +155,7 @@ export class UI {
         if (def.heat) { if (sim.card.event !== 'heat') continue; const v = sim.watered; h += `<button class="row" type="button" data-act="water"><span><b>${esc(def.label)}</b><span>${pips(v ? 1 : 0)}${v ? 'Watered' : 'Dry in the heat' + (job ? '' : takes(key))}</span></span><span class="state ${v && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : v ? 'Done' : `${gem}${PAY[key]}`}</span></button>`; continue; }
         const v = cond.areas[def.area], done = v >= 0.97;
         const wt = (sim.card.weights || {})[def.area], tag = wt > 1 ? ' <span class="tag">×2 TONIGHT</span>' : wt < 1 ? ' <span class="tag tag--low">BARELY COUNTS</span>' : '';
-        h += `<button class="row" type="button" data-act="goto" data-arg="${def.area}"><span><b>${esc(def.label)}${tag}</b><span>${pips(v)}${esc(word(AREAS[def.area].kind, v))}${done || job ? '' : takes(key)}</span></span><span class="state ${done && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : done ? 'Done' : sim.paid[key] ? 'Touch up' : `${gem}${sim.jobPay(key)}`}</span></button>`; }
+        h += `<button class="row" type="button" data-act="goto" data-arg="${def.area}"><span><b>${esc(def.label)}${tag}</b><span>${pips(v)}${esc(word(AREAS[def.area].kind, v))}${done || job ? '' : takes(key)}</span></span><span class="state ${done && !job ? 'ok' : ''}">${job ? `${esc(job.worker.name)} · ${Math.round(sim.jobProgress(job) * 100)}%` : sim._yours(key) ? `You · ${Math.round(sim.drive.progress * 100)}%` : done ? 'Done' : sim.paid[key] ? 'Touch up' : `${gem}${sim.jobPay(key)}`}</span></button>`; }
       h += '</div>';
     } else if (this.kind === 'shop') {
       // the long arc: what is in reach now, and what each locked row waits on (bought first, or a groundskeeper hired)
@@ -170,7 +179,7 @@ export class UI {
       const pct = Math.round(c.check.field * 100); h += this.head('Open the gates?', c.check.busy ? 'The crew is still out there.' : `The field is at ${pct}%.`);
       h += `<p class="sub">${c.check.busy ? 'They will put their gear away and clear the field first. ' : ''}${pct < 90 ? 'A rougher field means a smaller craftsmanship bonus, nothing worse.' : 'Looks ready.'}</p><div class="actions"><button class="enamel enamel--quiet" type="button" data-act="close">Keep working</button><button class="enamel" type="button" data-act="gates-yes">Open them</button></div>`;
     }
-    el.innerHTML = h; if (this.kind === 'design') { this.drawPad(); this.applyPadZoom(); this.drawThumbs(); }
+    el.innerHTML = h; if (this.kind === 'design') { this.drawPad(); this.applyPadZoom(); this.drawThumbs(); } else if (this.kind === 'finds') this._art(el);
   }
 
   act(act, arg) {
@@ -201,6 +210,8 @@ export class UI {
       case 'leave': g.leave(); break;
       case 'back': { const from = c.from || { areas: ['outfield'], area: 'outfield' }; this.open('area', { ...from, pattern: countCells(sim.design) ? 'design' : sim.patterns.outfield }); break; }
       case 'mow-design': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'mow:outfield', 'design'); if (res.ok) { this.close(); g.saveSoon(); } else this.toast(res.reason); break; }
+      case 'hand': g.hand(JOB_OF_AREA[c.area]); break;
+      case 'look': c.look = c.look === arg ? null : arg; this.render(); if (c.look) $('sheet').scrollTop = 0; break;
       case 'drive': g.drive(c.area === 'outfield' ? c.pattern : sim.patterns.outfield); break;
       case 'drive-design': g.drive('design'); break;
       case 'split': { const who = c.worker || (sim.freeWorker() || {}).id; if (!g.drive(c.pattern)) break; const res = sim.assign(who, 'mow:outfield', c.pattern); if (!res.ok) this.toast(res.reason); g.saveSoon(); break; }
@@ -252,6 +263,7 @@ export class UI {
     const w = who || sim.workers[0], crew = this.jobMins(key, w, null, pattern), name = who ? esc(who.name) : 'The crew';
     let h = `${name}: about ${dur(crew)}, ${when(crew)}.`;
     if (JOBS[key].equip === 'rider') { const j = sim.todo().find((t) => t.key === key), you = this.jobMins(key, 'you', null, pattern); h += `<br>Driving it${j && j.patchy < 1 ? ', just the long patches' : ''}: about ${dur(you)}, ${when(you)}.`; }
+    else if (TOOL_OF[key]) { const you = this.jobMins(key, sim.workers[0], null, pattern) / HAND_PACE; h += `<br>Yourself: about ${dur(you)}, ${when(you)}.`; }
     return h;
   }
   tonightBlock() { const sim = this.game.sim, c = sim.card; if (!c.event) return `<p class="tonight"><b>Tonight:</b> the ${esc(c.opp.name)}. Game ${c.game} of ${SEASON_GAMES}. Gates at ${clockText(sim.gate, true)}.</p>`; const met = sim.cardMet();
@@ -382,6 +394,47 @@ export class UI {
   toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; this.toastT = 2.6; }
   set(id, text) { if (this.cache[id] !== text) { this.cache[id] = text; $(id).textContent = text; } }
 
+  // ---- the lost and found, the groove, the stretch ----------------------------------------------------------
+
+  /** A find's pictures on the sheet and the card: bright when found, a shadow of itself when not. */
+  _art(root) { root.querySelectorAll('canvas[data-find]').forEach((cv) => { const f = FINDS.find((x) => x.id === cv.dataset.find) || this.lastFind; const g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height); if (f) drawFind(g, f.art, cv.width / 2, cv.height / 2, cv.width / 12, !!cv.dataset.dark); }); }
+  /** Something picked up: its picture, its line, and how the set is coming. */
+  found(d) {
+    const f = this.lastFind = d.find, el = $('findcard'), set = SETS.find((x) => x.id === f.set), n = set && setCount(this.game.sim.found, set.id);
+    el.dataset.set = d.set ? '1' : ''; el.innerHTML = `<canvas width="120" height="120" data-find="${f.id}" aria-hidden="true"></canvas><span><small>${d.set ? 'SET COMPLETE' : d.fresh ? 'NEW FIND' : 'FOUND'}<em>+${d.pay}</em></small><b>${esc(d.set ? d.set.giftName : f.name)}</b><span>${esc(d.set ? d.set.done : f.line)}</span>${d.fresh && !d.set ? `<i>${esc(set.name)} · ${n} of 6</i>` : ''}</span>`;
+    this._art(el); el.hidden = false; el.classList.remove('in'); void el.offsetWidth; el.classList.add('in'); this.findT = d.set ? 9 : d.fresh ? 5 : 2.6; $('toast').hidden = true; this.toastT = 0;
+    if (this.kind === 'finds') this.render();
+  }
+  findsSheet(sim) {
+    const n = FINDS.filter((f) => sim.found[f.id]).length, today = (sim.spots || []).length, got = (sim.spots || []).filter((s) => s.got).length;
+    let h = this.head('Lost and found', `${n} of ${FINDS.length} found · ${got} of ${today} picked up today`);
+    if (this.ctx.look) { const f = FINDS.find((x) => x.id === this.ctx.look); h += `<div class="look"><canvas width="120" height="120" data-find="${f.id}" aria-hidden="true"></canvas><p><b>${esc(f.name)}</b>${esc(f.line)}<small>Found on day ${sim.found[f.id]}</small></p></div>`; }
+    else h += `<p class="sub finds-how">Cut the grass and work the dirt: things turn up. Drive over a glint, or tap it.</p>`;
+    for (const s of SETS) { const done = setDone(sim.found, s.id); h += `<p class="group">${esc(s.name)} · ${setCount(sim.found, s.id)} of 6</p><div class="shelf">${FINDS.filter((f) => f.set === s.id).map((f) => { const has = sim.found[f.id]; return `<button type="button" class="slot" data-act="look" data-arg="${f.id}" ${has ? '' : 'disabled'} aria-pressed="${this.ctx.look === f.id}" aria-label="${has ? esc(f.name) : 'Not found yet'}"><canvas width="96" height="96" data-find="${f.id}" ${has ? '' : 'data-dark="1"'}></canvas></button>`; }).join('')}</div><p class="gives ${done ? 'ok' : ''}">${esc(done ? s.done : s.gives)}</p>`; }
+    return h;
+  }
+  /** The stretch comes on: a line with home plate on it, and the words rolling in as baseballs. */
+  stretch(d) {
+    const el = $('stretch'), lane = $('lane'); if (!d.on) { $('call').textContent = d.hits ? `${d.hits} of ${d.of}` : ''; this.stretchOff = 1.6; return; }
+    this.stretchOff = 0; const s = this.game.sim.gameday.stretch; lane.querySelectorAll('.ball').forEach((b) => b.remove());
+    this.balls = s.beats.map((b) => { const e = document.createElement('span'); e.className = 'ball'; e.innerHTML = `<b>${esc(b.word)}</b>`; lane.appendChild(e); return { b, e, x: null, hit: null }; }); $('call').textContent = 'Tap on the plate'; el.hidden = false;
+  }
+  /** What a tap was worth, said over the plate. */
+  sung(q) { const c = $('call'), n = this.game.sim.gameday.stretch.combo; c.textContent = q === 'great' ? (n > 3 ? `Right on! ×${n}` : 'Right on!') : q === 'good' ? (n > 3 ? `Good! ×${n}` : 'Good!') : 'Listen for it'; c.className = `call ${q}`; void c.offsetWidth; c.classList.add('hit'); }
+  _stretchFrame(dt) {
+    const gd = this.game.sim.gameday, on = !!gd && gd.phase === 'stretch'; if (!on) { if (!$('stretch').hidden) $('stretch').hidden = true; return; } if (this.stretchOff > 0 && (this.stretchOff -= dt) <= 0) $('stretch').hidden = true;
+    const w = $('lane').clientWidth, plate = w * 0.2, speed = Math.min(210, w * 0.5); for (const o of this.balls || []) { const x = Math.round((plate + (o.b.t - gd.pt) * speed) * 2) / 2, show = x > -60 && x < w + 60 && !(o.b.hit && gd.pt > o.b.t + 0.35);
+      if (o.x !== x) { o.x = x; o.e.style.transform = `translateX(${o.b.hit ? plate : x}px)`; o.e.style.visibility = show ? 'visible' : 'hidden'; } if (o.hit !== o.b.hit) { o.hit = o.b.hit; o.e.dataset.hit = o.b.hit || ''; } const late = !o.b.hit && gd.pt > o.b.t + 0.2; if (o.late !== late) { o.late = late; o.e.dataset.late = late ? '1' : ''; } }
+  }
+  /** The one-tap strip over the bar: the job you could pick up, and one for each groundskeeper standing free. */
+  nextStrip(sim) {
+    const on = sim.mode === 'day' && !sim.daily && !this.kind && !this.game.paused && !(this.cardT > 0) && !(sim.drive && sim.drive.phase !== 'home') && (sim.tutorial >= 3 || sim.day > 1), n = on ? sim.nextUp() : null, el = $('next');
+    const SHORT = { 'mow:outfield': 'Mow the outfield', 'mow:infield': 'Mow the infield', 'mow:foul': 'Mow foul grass', 'drag:skin': 'Drag the dirt', 'rake:mound': 'Rake the mound', 'chalk:lines': 'Chalk the lines', 'water:grass': 'Water the grass' };
+    const queued = on && sim.nextTool, list = !on ? [] : [...(queued ? [{ id: 'q', name: 'You, next', key: queued }] : n.you ? [{ id: 'you', name: 'You', key: n.you }] : []), ...n.crew], key = list.map((j) => j.id + j.key).join('|');
+    if (this.cache.next === key) return; this.cache.next = key; el.hidden = !list.length; document.body.toggleAttribute('data-next', !!list.length);
+    el.innerHTML = list.map((j) => `<button class="crewchip nextchip" type="button" data-who="${j.id}" data-key="${j.key}" ${j.id === 'q' ? 'disabled' : ''}><b>${esc(j.id === 'you' || j.id === 'q' ? j.name : `Send ${j.name}`)}</b><span>${SHORT[j.key]}</span></button>`).join('');
+  }
+
   /** Called every frame; touches the DOM only when something it shows has changed. */
   update(dt) {
     const g = this.game, sim = g.sim, cond = sim.cond, body = document.body;
@@ -395,16 +448,18 @@ export class UI {
     // one camera chip: back to the whole park, or back to following the crew
     { const r = g.renderer, working = sim.workers.some((w) => w.job), zoomed = r.cam.s > r.home.s * 1.12; let mode = '';
       if (sim.mode === 'day' || sim.mode === 'gameday') { if (r.userMoved || r.follow) mode = 'park'; else if (sim.mode === 'day' && r.director && zoomed) mode = 'wide'; else if (sim.mode === 'day' && !r.director && working) mode = 'follow'; }
-      if (cap || this.toastT > 0 || this.cardT > 0 || sim.drive) mode = ''; if (this.cache.cam !== mode) { this.cache.cam = mode; const b = $('recenter'); b.hidden = !mode; b.textContent = mode === 'follow' ? 'Follow the crew' : 'Whole park'; b.dataset.mode = mode; } }
+      if (cap || this.toastT > 0 || this.cardT > 0 || (sim.drive && sim.drive.phase !== 'home')) mode = ''; if (this.cache.cam !== mode) { this.cache.cam = mode; const b = $('recenter'); b.hidden = !mode; b.textContent = mode === 'follow' ? 'Follow the crew' : 'Whole park'; b.dataset.mode = mode; } }
     // onboarding prompts: one line, tied to what is on the field
     let prompt = '', hint = null;
     const dv = sim.drive;
-    if (sim.mode === 'day' && dv && !this.kind && !paused) {
+    if (sim.mode === 'day' && dv && dv.tool && dv.phase !== 'home') {   // a hand tool: one line on how it goes, until you have the hang of it
+      if (!this.kind && !paused && dv.phase === 'drive' && dv.progress < 0.3 && sim.day < 4) prompt = { mat: 'Walk the mat over the scuffed dirt. It swings along behind you.', rake: 'Rake the mound, then the dirt round the plate.', push: 'Walk it up and down. It finds its own lanes.', chalker: 'Follow the faded lines. The chalker keeps to them.' }[dv.slot];
+    } else if (sim.mode === 'day' && dv && dv.phase !== 'home' && !this.kind && !paused) {
       const n = sim.hand.list.length, a = cond ? cond.areas : {};
       if (dv.phase === 'out') prompt = sim.tutorial <= 1 ? 'Rolling out to the grass…' : '';
       else if (dv.phase === 'drive') {
         if (sim.tutorial === 1) prompt = 'Hold a finger ahead of the mower to drive. Lift it to stop.';
-        else if (sim.tutorial === 2) prompt = n < 4 ? 'That’s a stripe. Turn at the wall, come back beside it.' : 'Mow it all, or Park it and let the crew finish.';
+        else if (sim.tutorial === 2) prompt = n < 4 ? 'That’s a stripe. Turn at the wall, come back beside it.' : 'Keep it steady and the grass sings. Park it any time: the crew will finish.';
         else if (dv.guide === 'design' && dv.showGuide && a.outfield < 0.97) prompt = 'Drive up and down every lane: the deck lays your drawing as you go.';
         else if (dv.guide === 'design' && dv.showGuide && dv.stage === 'trace' && !sim.mowedDesign) prompt = 'Now drive up and down the lanes over your drawing.';
         else if (a.outfield >= 0.97 && a.foul >= 0.97) prompt = 'All cut. Park it whenever you like.';
@@ -412,7 +467,7 @@ export class UI {
     } else if (sim.mode === 'day' && !this.kind && !paused && !(this.cardT > 0)) {
       const f = sim.freeWorker(), busy = Object.keys(sim.jobs).length;
       if (sim.tutorial === 0) { prompt = 'Tap the outfield. You’re driving.'; hint = 'outfield'; }
-      else if (sim.tutorial === 3 && f) { if (cond && cond.areas.outfield < 0.97 && !sim.equip.rider && !sim.jobs['mow:outfield']) { prompt = `${f.name} can finish the outfield. Tap it.`; hint = 'outfield'; } else { prompt = `${f.name} is free. The infield dirt could use a drag.`; hint = 'skin'; } }
+      else if (sim.tutorial === 3 && f) { if (cond && cond.areas.outfield < 0.97 && !sim.equip.rider && !sim.jobs['mow:outfield']) { prompt = `${f.name} can finish the outfield. Tap it.`; hint = 'outfield'; } else { prompt = `${f.name} is free. Send somebody out, or pick up a tool yourself.`; hint = 'skin'; } }
       else if (sim.tutorial === 4 && sim.doneToday >= 2 && !busy && !sim.equip.rider) prompt = `The gates open at ${clockText(sim.gate, true)} on their own.${this.fitSoon() === 'fits' ? ' Ready sooner? Open early for a little extra.' : ' Or open them yourself when you’re happy.'}`;
       else if (sim.dh && sim.clock < sim.gate - 30) { prompt = `Between games. Touch up the patches before ${clockText(sim.gate, true)}.`; hint = cond && cond.areas.outfield < 0.97 && !sim.equip.rider ? 'outfield' : null; }
       else if (sim.tutorial >= 5 && sim.clock < DAY.START + 75 && !busy && !sim.equip.rider && sim.card.hero && cond && cond.areas.outfield < 0.97) { prompt = sim.card.hero === 'trace' ? 'Draw for the blimp tonight. Tap the outfield.' : sim.card.hero === 'touchup' ? 'Cool night. Drive out and touch up the worn patches.' : sim.card.event === 'tv' ? 'Cut the outfield yourself: the cameras want rolled stripes.' : 'Tap the outfield to cut it yourself, and send the crew elsewhere.'; hint = 'outfield'; }
@@ -421,15 +476,29 @@ export class UI {
     } else if (paused && sim.mode === 'day' && !this.kind) prompt = 'Paused. The grass will wait.';
     if (this.promptKey !== prompt) { this.promptKey = prompt; const p = $('prompt'); p.textContent = prompt; p.hidden = !prompt; }
     g.renderer.hint = this.kind ? null : hint;
-    { const on = sim.mode === 'day' && !!dv; if (this.cache.drv !== on) { this.cache.drv = on; $('drivebar').hidden = !on; $('crewstrip').hidden = !on; $('bar').hidden = on; document.body.toggleAttribute('data-driving', on); if (on && this.kind && this.kind !== 'settings') this.close(); }
+    { const on = sim.mode === 'day' && !!dv && dv.phase !== 'home'; if (this.cache.drv !== on) { this.cache.drv = on; $('drivebar').hidden = !on; $('crewstrip').hidden = !on; $('bar').hidden = on; document.body.toggleAttribute('data-driving', on); if (on && this.kind && this.kind !== 'settings') this.close(); }
       if (on) this.strip(sim);
       if (on) { const a = cond ? cond.areas : { outfield: 0 }; let len = 0, ql = 0; for (const s of sim.hand.list) if (s.of) { len += s.len; ql += s.len * s.q; }
-        this.set('d-cut', `${Math.round(a.outfield * 100)}%`); this.set('d-true', len ? `${Math.round(ql / len * 100)}%` : '–');
-        const home = dv.phase === 'home', guide = dv.showGuide && !!dv.guide; if (this.cache.dh !== home) { this.cache.dh = home; $('d-park').disabled = home; $('d-park').textContent = home ? 'Heading in' : 'Park it'; }
+        this.set('d-l1', dv.tool ? 'DONE' : 'CUT'); this.set('d-l2', dv.tool ? 'PAYS' : 'LINES');
+        this.set('d-cut', `${Math.round((dv.tool ? dv.progress : a.outfield) * 100)}%`); this.set('d-true', dv.tool ? (sim.paid[dv.key] ? '–' : String(sim.jobPay(dv.key))) : len ? `${Math.round(ql / len * 100)}%` : '–');
+        const home = dv.phase === 'sweep', guide = dv.showGuide && !!dv.guide; if (this.cache.dh !== home) { this.cache.dh = home; $('d-park').disabled = home; $('d-park').textContent = home ? 'All done' : dv.tool ? 'Put it back' : 'Park it'; } if (this.cache.dt !== !!dv.tool) { this.cache.dt = !!dv.tool; if (!home) $('d-park').textContent = dv.tool ? 'Put it back' : 'Park it'; }
         if (this.cache.dg !== guide) { this.cache.dg = guide; $('d-guide').setAttribute('aria-pressed', String(guide)); } $('d-guide').hidden = !dv.guide; } }
+    // the groove, the lost and found, the strip of what is next, the stretch
+    { const gr = sim.groove, lv = sim.mode === 'day' && dv && dv.driving && !(this.toastT > 0) && !(this.findT > 0) && gr.v > 0.04 ? gr.level : -1, fill = lv < 0 ? '' : `${lv}:${Math.round(gr.v * 40)}`; if (this.cache.gr !== fill) { this.cache.gr = fill; const el = $('groove'); el.hidden = lv < 0; if (lv >= 0) { el.dataset.level = lv; const st = [0, ...GROOVE.STEPS]; [...el.querySelectorAll('i')].forEach((b, i) => b.style.setProperty('--f', Math.max(0, Math.min(1, (gr.v - st[i]) / (st[i + 1] - st[i]))).toFixed(2))); this.set('groove-t', ['Finding the tune', 'Humming along', 'In the groove', 'The grass is singing'][lv]); } } }
+    if (this.findT > 0 && (this.findT -= dt) <= 0) $('findcard').hidden = true;
+    { const show = sim.mode === 'day' && !sim.daily && !(this.cardT > 0) && !(this.findT > 0), n = FINDS.filter((f) => sim.found[f.id]).length; if (this.cache.fs !== show) { this.cache.fs = show; $('finds').hidden = !show; } if (this.cache.fn !== n) { this.cache.fn = n; $('finds-n').textContent = n; $('finds').setAttribute('aria-label', `Lost and found: ${n} of ${FINDS.length}`); } }
+    this._stretchFrame(dt);
+    if ((this.nextT = (this.nextT || 0) - dt) <= 0 || !!this.kind !== this.cache.nk || g.paused !== this.cache.np) { this.nextT = 0.3; this.cache.nk = !!this.kind; this.cache.np = g.paused; this.nextStrip(sim); }
+    { const raw = !(cond && cond.field >= 0.9); if (this.cache.raw !== raw) { this.cache.raw = raw; $('open-gates').classList.toggle('enamel--quiet', raw); } }   // the gates only call out once the park is ready
     if ((this.tick -= dt) <= 0) { this.tick = 0.4; if (this.kind === 'worker') { const s = $('w-status'); if (s) s.textContent = sim.statusOf(sim.worker(this.ctx.id)); } else if (this.kind === 'tasks' || this.kind === 'crew' || (this.kind === 'area' && sim.jobs[JOB_OF_AREA[this.ctx.area]])) this.render(); }
   }
 
+  /** Something to look forward to: the next thing your bucks can buy and how close it is, and the set nearest done. */
+  goalLine(sim) {
+    const open = UPGRADES.filter((u) => sim.canBuy(u)).sort((a, b) => a.cost - b.cost), can = open.filter((u) => u.cost <= sim.bucks), u = can.length ? can[can.length - 1] : open[0];
+    const near = SETS.map((s) => ({ s, n: setCount(sim.found, s.id) })).filter((o) => o.n > 0 && o.n < 6).sort((a, b) => b.n - a.n)[0]; if (!u && !near) return ''; const bar = (f) => `<i class="goalbar"><i style="width:${Math.round(Math.min(1, f) * 100)}%"></i></i>`;
+    return `<div class="goals">${u ? `<div><span>${can.length ? 'You can buy' : 'Saving for'} <b>${esc(u.name)}</b></span><span>${Math.min(sim.bucks, u.cost)} / ${u.cost}</span>${bar(sim.bucks / u.cost)}</div>` : ''}${near ? `<div><span>Lost and found <b>${esc(near.s.name)}</b></span><span>${near.n} / 6</span>${bar(near.n / 6)}</div>` : ''}</div>`;
+  }
   onMode() {
     const sim = this.game.sim; $('skip').hidden = sim.mode !== 'gameday'; const sum = $('summary');
     if (sim.mode === 'summary') { const s = sim.summary, row = (r) => `<div><span>${esc(r.label)}</span><b>${gem}${r.v}</b></div>`, ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10 < 4 ? n % 10 : 0] || 'th');
@@ -439,7 +508,7 @@ export class UI {
       const nx = s.next, news = opens ? seasonNews(s.season + 1) : null, nextLine = `<div class="nextcard"><small>${opens ? `SEASON ${s.season + 1} OPENS` : nx.post ? `POSTSEASON · GAME ${nx.post} OF 3` : 'TOMORROW'} · VS ${esc(nx.opp.short.toUpperCase())} · GATES ${clockText(nx.gate, true)}</small><b>${nx.event ? esc(EVENTS[nx.event].name) : 'A plain night'}</b><p>${esc(nx.event ? nx.text : `The ${nx.opp.name} are in town.`)}${HERO[nx.hero] ? ` ${esc(HERO[nx.hero])}` : ''}${weighs(nx)}</p>${news ? `<p class="news">${esc(news)}</p>` : ''}</div>`;
       const end = p && p.g ? (p.over ? `<p class="pennant">${p.w > p.l ? `Champions! The Clovers take the series ${p.w}–${p.l}. A banner with a gold star goes up on the right-field wall.` : `The ${esc(p.opp.short)} take the series ${p.l}–${p.w}. Season over, and a good one.`}</p>` : '')
         : s.seasonOver ? `<p class="pennant">${s.pennant ? 'Pennant! A banner goes up on the wall.' : `Season over: ${ord(s.place)} place.`}${p ? ` Top two: a home series against the ${esc(p.opp.short)}, best of three.` : ''}</p><div class="table">${table}</div>` : '';
-      sum.innerHTML = `<small>${p && p.g ? `POSTSEASON · GAME ${p.g} · ${series.toUpperCase()}` : `SEASON ${s.season} · GAME ${s.game} OF ${SEASON_GAMES}`}</small><h2>${s.win ? 'Clovers win' : `${esc(s.opp.short)} win`}</h2><p class="score">Clovers ${s.home}, ${esc(s.opp.short)} ${s.away} · ${p && p.g ? series : `${s.record.w}–${s.record.l}, ${ord(s.place)} of 6`}</p>${end}${(s.story || []).length ? `<div class="story"><small>WHAT YOUR FIELD DID TONIGHT</small>${s.story.map((x) => `<p class="${x.good ? 'ok' : x.good === false ? 'no' : 'held'}">${esc(x.text)}</p>`).join('')}</div>` : ''}<div class="ledger">${s.rows.map(row).join('')}<div class="total"><span>Today</span><b>${gem}${s.total}</b></div></div>${nextLine}<div class="actions"><button class="enamel enamel--quiet" id="postcard" type="button">Postcard</button><button class="enamel" id="next-day" type="button">Next morning</button></div>`;
+      sum.innerHTML = `<small>${p && p.g ? `POSTSEASON · GAME ${p.g} · ${series.toUpperCase()}` : `SEASON ${s.season} · GAME ${s.game} OF ${SEASON_GAMES}`}</small><h2>${s.win ? 'Clovers win' : `${esc(s.opp.short)} win`}</h2><p class="score">Clovers ${s.home}, ${esc(s.opp.short)} ${s.away} · ${p && p.g ? series : `${s.record.w}–${s.record.l}, ${ord(s.place)} of 6`}</p>${end}${(s.story || []).length ? `<div class="story"><small>WHAT YOUR FIELD DID TONIGHT</small>${s.story.map((x) => `<p class="${x.good ? 'ok' : x.good === false ? 'no' : 'held'}">${esc(x.text)}</p>`).join('')}</div>` : ''}<div class="ledger">${s.rows.map(row).join('')}<div class="total"><span>Today</span><b>${gem}${s.total}</b></div></div>${this.goalLine(sim)}${nextLine}<div class="actions"><button class="enamel enamel--quiet" id="postcard" type="button">Postcard</button><button class="enamel" id="next-day" type="button">Next morning</button></div>`;
       sum.hidden = false; requestAnimationFrame(() => { sum.dataset.ready = '1'; });
     } else { sum.hidden = true; delete sum.dataset.ready; }
     this.game.reframe();

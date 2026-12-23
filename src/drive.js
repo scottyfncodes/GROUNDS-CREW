@@ -40,6 +40,8 @@ export class Drive {
 
   get stage() { return this.guide !== 'design' ? null : (this.sim.cond ? this.sim.cond.areas.outfield : 0) >= 0.97 ? 'trace' : 'base'; }
   get driving() { return this.phase === 'drive'; }
+  /** How much work the deck is doing, for the groove (0 to 1.2): long grass, or, where the pattern crosses itself, fresh stripes. */
+  get flow() { return Math.min(1.2, Math.max(this.cutRate / 2600, this.blades && this.v > 20 && (CROSSING[this.guide] || this.guide === 'design') ? 0.7 : 0)); }
   /** Where the finger is, in ground feet, or null when it is lifted. */
   steer(p) { this.input = p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null; }
   park() { if (this.phase === 'home') return; this._endRun(); this.phase = 'home'; this.input = null; const inField = region(this.x, this.y) !== RG.OUT; this.path = (inField ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park[this.slot] || NAV.park.rider]); this.pi = 0; }
