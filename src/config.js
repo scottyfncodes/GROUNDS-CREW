@@ -63,6 +63,10 @@ export const FEEL = {
   DRIVE_THROTTLE_FT: 46,       // a finger this far ahead of the mower (in ground feet) is full throttle
   STICK_PX: 58,                // px: a thumb this far from where it went down is the stick all the way over
   STICK_DEAD: 7,               // px: closer than this, you stop
+  STICK_TRUE: 0.17,            // of the way over to the side: a thumb pushing up is never quite straight, so less than this is straight
+  STICK_CURVE: 1.5,            // above 1, a small lean is a gentle correction and the last of it does most of the turning
+  STICK_TURN: 1.45,            // rad/s: the mower's turn with the stick hard over (tighter turns are what pulling back is for)
+  STICK_BACK: 2.3,             // rad from straight ahead: pulled back this far is "swing round"; a slack thumb out to the side is not
   STRIPE_MIN: 60,              // ft: a straight run at least this long counts as a stripe
   STRIPE_TURN: 0.6,            // rad: turning further than this from where the run started ends the stripe
   STRIPE_ROLL: 0.75,           // a stripe scoring this or better is rolled in: deeper, crisper colour

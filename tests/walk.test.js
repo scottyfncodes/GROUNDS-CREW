@@ -94,3 +94,11 @@ test('the front of the mower stops at the wall, and pulling back still brings it
   for (let i = 0; i < 400; i++) { d.stick(0, 1); sim.step(DT); assert.ok(region(d.x + Math.cos(d.h) * 6, d.y + Math.sin(d.h) * 6) !== RG.OUT, 'the nose is not in the wall'); }
   assert.ok(d.y > 340, 'it did reach the track'); assert.ok(until(sim, () => { d.stick(Math.PI, 1); return Math.sin(d.h) < -0.98 && !d.turn; }, 5), 'swung round'); assert.ok(until(sim, () => { d.stick(0, 1); return d.y < 320; }, 4), 'and came back down');
 });
+
+test('the wheel is calm: a thumb a little off runs straight, a small lean is a small turn, and only a real pull back swings round', () => {
+  const lean = (deg, guide = null, m = 1) => { const { sim } = day(); sim.startDrive(guide); until(sim, () => sim.drive.phase === 'drive'); const d = sim.drive; d.x = 12; d.y = 150; d.h = Math.PI / 2; for (let i = 0; i < 30; i++) { d.stick(0, 1); sim.step(DT); }
+    const h = d.h; let turned = false; for (let i = 0; i < 30; i++) { d.stick(deg * Math.PI / 180, m); sim.step(DT); turned = turned || !!d.turn; } return { by: (d.h - h) * 180 / Math.PI, turned }; };
+  assert.ok(Math.abs(lean(8).by) < 0.5, 'nearly up is up'); const a = lean(20).by, b = lean(45).by, c = lean(90).by; assert.ok(a > 2 && a < 15, `20 degrees of lean: ${a}`); assert.ok(b > 25 && b < 50, `45: ${b}`); assert.ok(c > 60 && c < 90, `90: ${c}`);
+  assert.ok(Math.abs(lean(-45).by + b) < 0.5, 'the same both ways'); assert.ok(lean(45, null, 0.5).by < b / 2, 'half over turns less');
+  assert.ok(Math.abs(lean(45, 'classic').by - b) < 1, 'a guide lane does not fight a lean'); for (const g of [null, 'classic']) { assert.ok(!lean(115, g).turned, 'a slack thumb is not a pull back'); assert.ok(lean(150, g).turned, 'a pull back is'); }
+});

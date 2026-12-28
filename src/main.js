@@ -136,7 +136,7 @@ function boot() {
     const d = sim.drive, c = Math.cos(r.yaw), s = Math.sin(r.yaw), w = v && [c * v[1] + s * v[0], s * v[1] - c * v[0]];
     if (!d) { if (v || sim.me.input) sim.me.steer(w); return; } if (d.tool) { d.walk(w); return; } if (!v) { d.stick(0, 0); return; }
     // with the camera riding behind you, the mower's own nose is "up"; with it held still, the screen is
-    d.stick(r.auto ? Math.atan2(-v[0], v[1]) : wrap(Math.atan2(w[1], w[0]) - d.h), Math.hypot(v[0], v[1]));
+    d.stick(r.auto ? Math.atan2(-v[0], v[1]) : wrap(Math.atan2(w[1], w[0]) - d.h), Math.hypot(v[0], v[1]), !r.auto);
   };
 
   document.addEventListener('visibilitychange', () => { if (document.hidden) { game.save(); game.sound.suspend(true); } else { game.sound.suspend(false); last = performance.now(); } });
