@@ -35,9 +35,14 @@ export const FEEL = {
   PUSH_WIDTH: 12,
   MAT_RADIUS: 5, MAT_PRO_RADIUS: 6.5, MAT_STEP: 6.5,
   ASSIGN_HOP: 0.4, COLLECT_TIME: 1.1, FINISH_TIME: 1.3, RETURN_TIME: 0.7,
-  SPRITE_FT: 2,                // one sprite pixel is two feet of world
-  PANEL_IN_MS: 160, CAMERA_EASE: 0.12, LIGHT_SECONDS: 5,
-  ZOOM_MAX: 4.5,
+  LIGHT_SECONDS: 5,
+  // you, on foot
+  ME_WALK: 26, ME_JOG: 58,     // ft/s: a light push on the stick, and all the way over
+  ME_GRIP: 10,                 // how quickly you get going and stop, per second
+  REACH: 17,                   // ft: how near you need to be to use a thing or talk to somebody
+  CARRY_JOG: 52,               // ft/s with a tool in your hands, on the way to the work and back
+  STROLL: 0.4,                 // while you walk about on foot the clock runs at this rate: looking around never costs you the day
+  DRIVE_HOME: 1.5,             // the ride back to the shed, times the top speed
   // driving the riding mower yourself
   DRIVE_MAX: 50,               // top speed, ft/s (the crew's mower runs at 46)
   DRIVE_PRO: 1.25,             // the Better Mower under you: top speed, pickup and brakes (less than the crew's gain: your lines stay true)
@@ -56,10 +61,8 @@ export const FEEL = {
   DRIVE_MAGNET: 8,             // ft: that close to a guide lane's middle, you are drawn onto it (a thumb a third of a lane out still finds it)
   DRIVE_SNAP: 0.16,            // rad: with the guide on, a finger this close to a guide line's direction means "along the line"
   DRIVE_THROTTLE_FT: 46,       // a finger this far ahead of the mower (in ground feet) is full throttle
-  DRIVE_ZOOM: 1.7,             // ride-along camera, times the whole-park scale
-  STICK_BELOW: 104,            // px: steering under the mower, the stick's centre sits this far below it on the screen
-  STICK_PX: 60,                // px: a thumb this far from the centre is full throttle
-  STICK_DEAD: 9,               // px: closer than this to the centre, the mower rolls to a stop
+  STICK_PX: 58,                // px: a thumb this far from where it went down is the stick all the way over
+  STICK_DEAD: 7,               // px: closer than this, you stop
   STRIPE_MIN: 60,              // ft: a straight run at least this long counts as a stripe
   STRIPE_TURN: 0.6,            // rad: turning further than this from where the run started ends the stripe
   STRIPE_ROLL: 0.75,           // a stripe scoring this or better is rolled in: deeper, crisper colour

@@ -27,8 +27,7 @@ let taps = 0; const tap = async (sel) => { taps++; await click(sel); };
 
 if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${SHOTS}/title.png` }); }
 await tap('#start');
-// a new park opens on the mower; this script measures the crew's season, so the mower goes straight back
-await S(() => { const t = window.__game.test; t.drive.park(); t.drive.until(() => !window.__game.drive, 40); });
+// a new park opens with you in the yard; this script measures the crew's season, so you stay there
 const log = []; const t0 = await S(() => window.__game.time);
 let firstStripeAt = null;
 

@@ -4,7 +4,8 @@
 // last corners finish themselves. No DOM.
 
 import { FEEL, LAY } from './config.js';
-import { region, RG, NAV, AREAS, chalkPaths } from './geometry.js';
+import { region, RG, NAV, AREAS, areaIdOf, chalkPaths } from './geometry.js';
+import { walkable, slide } from './me.js';
 import { HAND } from './surface.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -21,7 +22,7 @@ export const TOOLS = {
 };
 export const TOOL_OF = Object.fromEntries(Object.entries(TOOLS).map(([k, t]) => [t.key, k]));
 /** How much of what was there to do counts as done, how long the last sweep takes, and how fast you jog out and back. */
-const DONE_AT = 0.88, SWEEP = 0.7, JOG = 105;
+const DONE_AT = 0.88, SWEEP = 0.7, JOG = 80;
 /** Your pace at a hand job against a groundskeeper's, for the day's plan. */
 export const HAND_PACE = 3;
 
@@ -36,7 +37,7 @@ export class HandTool {
   constructor(sim, slot, from = null) {
     const T = TOOLS[slot]; this.sim = sim; this.slot = slot; this.tool = T; this.key = T.key; this.phase = 'out'; this.guide = null; this.showGuide = false; this.stage = null;
     const [x, y] = from || NAV.gateOut; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.v = 0; this.h = 0.5; this.input = null; this.stopT = 0; this.load = 0; this.blades = false; this.sweepT = 0;
-    this.path = (region(x, y) === RG.OUT ? [NAV.gateIn] : []).concat([T.start]); this.pi = 0; this.mx = x; this.my = y; this.serial = 0; this.rate = 0; this.from = (sim.cond || sim.refresh()).areas[this.area]; this.lay = null;
+    this.path = (region(x, y) === RG.OUT ? (from ? [NAV.gateOut, NAV.gateIn] : [NAV.gateIn]) : []).concat([T.start]); this.pi = 0; this.mx = x; this.my = y; this.serial = 0; this.rate = 0; this.from = (sim.cond || sim.refresh()).areas[this.area]; this.lay = null;
     this.boss = { id: 'boss', name: 'You', x, y, px: x, py: y, heading: [1, 0], face: 1, step: 0, moving: true, equip: slot, state: 'DRIVING', cheer: 0, hop: 0, say: null, pose: 'stand', pace: 1, working: false };
   }
   get driving() { return this.phase === 'drive'; }
@@ -47,15 +48,33 @@ export class HandTool {
   get flow() { return clamp(this.rate / this.tool.full, 0, 1.2); }
   get radius() { return this.tool.r * (this.slot === 'mat' && this.sim.upgrades.mat ? FEEL.MAT_PRO_RADIUS / FEEL.MAT_RADIUS : 1); }
   steer(p) { this.input = p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null; }
+  /** The stick: a direction on the ground, no longer than one, or null. */
+  walk(v) { this.steer(v && Math.hypot(v[0], v[1]) > 0.08 ? [this.x + v[0] * 32, this.y + v[1] * 32] : null); }
+  /** How fast you go here: at the work, the tool's own pace; anywhere else, carrying it at a jog. */
+  _pace() {
+    if (this.slot === 'chalker') return nearLine(this.x, this.y, 14) ? this.tool.speed : FEEL.CARRY_JOG; const id = AREAS[this.area].id;
+    for (const [dx, dy] of [[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9]]) if (areaIdOf(region(this.x + dx, this.y + dy)) === id) return this.tool.speed; return FEEL.CARRY_JOG;
+  }
   /** Put the tool away: a jog back to where it lives. */
-  park() { if (this.phase === 'home') return; const inside = region(this.x, this.y) !== RG.OUT; this.phase = 'home'; this.input = null; this.path = (inside ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park[this.slot]]); this.pi = 0; this.boss.working = false; this.blades = false; }
+  park() { if (this.phase === 'home') return; this.phase = 'home'; this.input = null; this._homeward(); this.boss.working = false; this.blades = false; }
+
+  _homeward() { this.path = (region(this.x, this.y) !== RG.OUT ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park[this.slot]]); this.pi = 0; this.handsOff = 0; }
+  /** On the way out or back, the stick has you: walk it anywhere you like, and let go to carry on by yourself. */
+  _carry(dt) {
+    const dx = this.input[0] - this.x, dy = this.input[1] - this.y, d = Math.hypot(dx, dy) || 1, s = FEEL.CARRY_JOG * clamp((d - 2) / 30, 0, 1), k = Math.min(1, dt * 9); this.vx += (dx / d * s - this.vx) * k; this.vy += (dy / d * s - this.vy) * k;
+    const [nx, ny] = slide(this.x, this.y, this.vx * dt, this.vy * dt, (x, y) => walkable(x, y, this.sim.upgrades)); this._move(nx, ny, dt); this.led = true; this.handsOff = 0;
+    if (this.phase === 'out' && region(this.x, this.y) !== RG.OUT) { this.phase = 'drive'; return; }
+    if (this.phase === 'home' && Math.hypot(this.x - NAV.park[this.slot][0], this.y - NAV.park[this.slot][1]) < 9) this.done = true;
+  }
 
   step(dt) {
     const b = this.boss; b.px = b.x; b.py = b.y; if (b.cheer > 0) b.cheer -= dt; b.moving = false; b.working = false; this.load = 0; this.blades = false;
-    if (this.phase === 'out' || this.phase === 'home') { this._jog(dt); return; }
+    if (this.phase === 'out' || this.phase === 'home') {
+      if (this.input) { this._carry(dt); return; } if (this.led && (this.handsOff = (this.handsOff || 0) + dt) < 1.2) { this.vx = this.vy = 0; this._move(this.x, this.y, dt); return; }
+      if (this.led) { this.led = false; if (this.phase === 'home') this._homeward(); else { this.path = (region(this.x, this.y) === RG.OUT ? [NAV.gateOut, NAV.gateIn] : []).concat([this.tool.start]); this.pi = 0; } } this._jog(dt); return; }
     if (this.phase === 'sweep') { this._sweep(dt); return; }
     // on foot: toward the finger, quick to start and quick to stop
-    let wx = 0, wy = 0; if (this.input) { const dx = this.input[0] - this.x, dy = this.input[1] - this.y, d = Math.hypot(dx, dy); if (d > 3) { const s = this.tool.speed * clamp((d - 2) / 30, 0, 1); wx = dx / d * s; wy = dy / d * s; } }
+    let wx = 0, wy = 0; if (this.input) { const dx = this.input[0] - this.x, dy = this.input[1] - this.y, d = Math.hypot(dx, dy); if (d > 3) { const s = this._pace() * clamp((d - 2) / 30, 0, 1); wx = dx / d * s; wy = dy / d * s; } }
     if (this.slot === 'push' && (wx || wy)) [wx, wy] = this._square(wx, wy);
     const k = Math.min(1, dt * 9); this.vx += (wx - this.vx) * k; this.vy += (wy - this.vy) * k;
     let nx = this.x + this.vx * dt, ny = this.y + this.vy * dt; if (region(nx, ny) === RG.OUT) { if (region(nx, this.y) !== RG.OUT) ny = this.y; else if (region(this.x, ny) !== RG.OUT) nx = this.x; else { nx = this.x; ny = this.y; } }

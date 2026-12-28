@@ -19,6 +19,7 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--brass); outline-offset: 2px; }
 canvas#game:focus-visible { outline: 4px solid var(--brass); outline-offset: -4px; }
+canvas#hud { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 @media (hover: hover) { .tab:hover, .icon:hover, .chip:is(button):hover, .opt:not([disabled]):hover, .row:not([disabled]):hover, .today:hover { background: #fbf3e2; } .enamel:not([disabled]):hover { filter: brightness(1.12); } .x:hover svg { stroke: var(--brick); } .row:not([disabled]):hover { border-color: var(--navy-deep); } }
 [hidden] { display: none !important; }
 
@@ -71,7 +72,7 @@ body[data-daily] :is(#tab-tasks, #tab-shop, #open-gates, #chip-bucks, #chip-fiel
 .daily-name { font: 400 var(--t-xl)/1.1 var(--display); color: var(--navy); margin: var(--s1) 0 var(--s2); overflow-wrap: anywhere; }
 .haveanapp-byline { font-size: var(--t-xs); font-weight: 600; letter-spacing: .08em; color: var(--muted); }
 .haveanapp-byline__by { color: inherit; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; }
-.title-foot .haveanapp-byline { margin-top: -10px; margin-bottom: -10px; }
+.title-foot .haveanapp-byline { margin-top: -10px; margin-bottom: -10px; color: var(--cream); text-shadow: 0 1px 3px var(--navy-deep); }
 .haveanapp-byline__by:hover, .haveanapp-byline__by:focus-visible { text-decoration: underline; }
 
 /* tonight's card: a ticket stub under the top bar */
@@ -163,10 +164,17 @@ body[data-daily] :is(#tab-tasks, #tab-shop, #open-gates, #chip-bucks, #chip-fiel
 .third em.wobbly { color: #f0d79a; }
 .summary .actions { margin-top: 0; } .summary .actions .enamel { width: auto; flex: 1; }
 
-/* prompts and captions */
-.prompt { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab) + var(--bar-h) + var(--s6)); width: max-content; max-width: calc(100% - 2 * var(--s4)); font-size: var(--t-m); pointer-events: none; animation: rise .16s ease-out; }
+/* prompts and captions: one line at a time, in the gap between the two round buttons under the status row */
+.prompt { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--sat) + 60px); width: max-content; max-width: min(calc(100% - 2 * (var(--s3) + 44px + var(--s2))), 420px); font-size: var(--t-m); line-height: 1.2; text-align: center; text-wrap: balance; pointer-events: none; animation: rise .16s ease-out; }
+body:has(:is(#toast, #findcard, #today, #caption):not([hidden])) .prompt { display: none; } body:has(#prompt:not([hidden])) .groove { display: none; }
 .caption { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--sat) + 64px); width: max-content; max-width: calc(100% - 2 * var(--s4)); background: var(--navy); color: var(--cream); border-radius: var(--radius); box-shadow: 0 3px 0 var(--navy-deep), inset 0 0 0 2px var(--brass); padding: var(--s2) var(--s4); font: 400 var(--t-m)/1.2 var(--display); text-align: center; animation: rise .16s ease-out; }
-.recenter { position: fixed; right: calc(var(--sar) + var(--s3)); top: calc(var(--sat) + 64px); height: 44px; font-size: var(--t-s); }
+.mapbtn { position: fixed; right: calc(var(--sar) + var(--s3)); top: calc(var(--sat) + 60px); } .mapbtn svg { width: 24px; height: 24px; fill: none; stroke: var(--navy); stroke-width: 2; stroke-linejoin: round; } .icon.mapbtn[aria-pressed="true"] { background: var(--brass); }
+body:not([data-mode="day"]) .mapbtn { display: none; }
+/* the action button: whatever is in front of you, under your right thumb */
+.act, .recenter { position: fixed; right: calc(var(--sar) + var(--s3)); bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s3)); max-width: calc(100% - 2 * var(--s3)); height: 52px; }
+.act { display: inline-flex; align-items: center; gap: var(--s2); padding: 0 var(--s4); font-size: var(--t-m); background: var(--green); box-shadow: 0 4px 0 var(--navy-deep), inset 0 0 0 2px var(--cream); animation: rise .16s ease-out; } .act[data-off="1"] { background: #7b8496; }
+.act kbd { font: 600 var(--t-s)/1 var(--body); padding: 4px 7px; border-radius: 6px; background: var(--cream); color: var(--navy); } @media (pointer: coarse) { .act kbd { display: none; } }
+body:is([data-next], [data-driving]) :is(.act, .recenter) { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2) + 52px + var(--s3)); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--sat) + 64px); background: var(--navy); color: var(--cream); padding: var(--s2) var(--s4); border-radius: var(--radius); font-size: var(--t-s); max-width: calc(100% - 2 * var(--s4)); text-align: center; }
 .error { position: fixed; left: var(--s4); right: var(--s4); bottom: calc(var(--sab) + 96px); background: var(--brick); color: #fff; padding: var(--s3) var(--s4); border-radius: var(--radius); text-align: center; z-index: 9; }
 
@@ -231,12 +239,13 @@ body[data-mode="gameday"] #chip-field { pointer-events: none; }
   .summary { left: auto; right: calc(var(--sar) + var(--s3)); transform: none; width: 320px; }
   .bar { justify-content: flex-end; } .title { flex-direction: row; align-items: flex-end; padding-bottom: calc(var(--sab) + var(--s3)); } .sign { align-self: flex-start; } .sign h1 { font-size: 34px; max-width: none; }
   .title-foot { width: auto; align-items: flex-end; } .title .note { font-size: var(--t-m); }
-  .prompt { bottom: calc(var(--sab) + var(--s3)); left: calc(var(--sal) + var(--s3)); transform: none; max-width: 44%; }
   /* the drawing table is the one sheet that needs the height: it takes the right edge top to bottom, over the bar, until closed */
   .sheet[data-kind="design"] { top: calc(var(--sat) + var(--s2)); bottom: calc(var(--sab) + var(--s2)); max-height: none; z-index: 2; }
 }
 @media (min-width: 900px) and (min-height: 560px) { .title { padding-top: calc(var(--sat) + var(--s3)); } .sign h1 { max-width: none; font-size: clamp(44px, 7vh, 64px); } .sign i { display: none; } }
-@media (min-width: 900px) { :root { --t-xs: 14px; --t-s: 16px; --t-m: 18px; --t-l: 22px; } .sheet { margin: 0 auto; } .bar { gap: var(--s3); } }
+@media (min-width: 900px) { :root { --t-xs: 14px; --t-s: 16px; --t-m: 18px; --t-l: 22px; } .bar { gap: var(--s3); }
+  /* room to spare: a sheet stands at the right edge, so what it is about stays in view */
+  .sheet { left: auto; right: calc(var(--sar) + var(--s3)); width: 440px; margin: 0; bottom: calc(var(--sab) + var(--bar-h) + var(--s6)); max-height: min(64vh, 560px); } }
 @media (max-width: 359px) { .tab { padding: 0 var(--s2); min-width: 46px; font-size: var(--t-s); } .chip { padding: 0 var(--s2); } .enamel--bar { font-size: var(--t-s); padding: 0 var(--s2); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
@@ -260,8 +269,6 @@ body[data-mode="gameday"] #chip-field { pointer-events: none; }
 body:not([data-mode="day"]) .crewstrip { display: none; }
 /* a sheet open while you drive sits where the crew strip does: the sheet wins (in short landscape the strip is up top) */
 @media not ((orientation: landscape) and (max-height: 520px)) { body:has(#sheet:not([hidden])) .crewstrip { display: none; } }
-/* while driving the prompt sits above the crew cards, not behind them */
-body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2) + 52px + var(--s2)); }
 /* tomorrow's card on the summary */
 .nextcard { margin: var(--s3) 0 0; padding: var(--s2) var(--s3); border: 2px dashed rgba(43, 58, 85, .35); border-radius: var(--radius); text-align: left; }
 .nextcard small { display: block; font-size: var(--t-xs); letter-spacing: .1em; color: var(--brick); font-weight: 600; } .nextcard b { font: 400 var(--t-m)/1.2 var(--display); } .nextcard p { font-size: var(--t-s); line-height: 1.3; margin-top: 2px; }
@@ -271,7 +278,7 @@ body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) 
 .today em { grid-column: 1 / -1; font-style: normal; font-size: var(--t-xs); font-weight: 600; letter-spacing: .02em; color: var(--green); }
 .seg { display: inline-flex; gap: 6px; } .seg .opt { min-height: 40px; }
 /* a short landscape phone: the crew cards ride in the empty middle of the status row, clear of the field and the stick */
-@media (orientation: landscape) and (max-height: 520px) { .crewstrip { top: calc(var(--sat) + var(--s2)); bottom: auto; left: calc(var(--sal) + 236px); right: calc(var(--sar) + 128px); } .crewchip { min-height: 40px; padding: 3px 8px 5px; } body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3)); } }
+@media (orientation: landscape) and (max-height: 520px) { .crewstrip { top: calc(var(--sat) + var(--s2)); bottom: auto; left: calc(var(--sal) + 236px); right: calc(var(--sar) + 128px); } .crewchip { min-height: 40px; padding: 3px 8px 5px; } body[data-driving] :is(.act, .recenter) { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s3)); } }
 /* Gus's advice on the Tasks sheet: a button until asked, then his words */
 .ask { display: block; margin: 0 0 var(--s3); min-height: 40px; font-size: var(--t-s); }
 .gus { font-size: var(--t-s); line-height: 1.35; margin: 0 0 var(--s3); padding: var(--s2) var(--s3); border-left: 3px solid var(--brass); background: rgba(43, 58, 85, .05); }
@@ -323,7 +330,6 @@ body[data-driving] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) 
 .nextchip[data-who="you"], .nextchip[data-who="q"] { background: var(--navy); color: var(--cream); box-shadow: 0 3px 0 var(--navy-deep), inset 0 0 0 2px var(--brass); } :is(.nextchip[data-who="you"], .nextchip[data-who="q"]) :is(b, span) { color: var(--cream); } .nextchip[data-who="you"] b { color: #f0d79a; }
 .nextchip:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--navy); }
 .nextchip span { font-weight: 600; font-size: var(--t-s); }
-body[data-next] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2) + 52px + var(--s3)); }
 
 /* the seventh-inning stretch: the words roll in along a chalk line as baseballs and land on the plate */
 .stretch { position: fixed; left: 0; right: 0; bottom: calc(var(--sab) + 84px); height: 124px; pointer-events: none; animation: rise .3s ease-out; }
@@ -340,6 +346,8 @@ body[data-next] .prompt { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + v
 .goals { display: grid; gap: 6px; text-align: left; font-size: var(--t-s); } .goals div { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--s2); font-weight: 400; } .goals span:nth-child(2) { font-variant-numeric: tabular-nums; color: var(--muted); }
 .goalbar { grid-column: 1 / -1; height: 8px; border: 2px solid var(--navy); border-radius: 5px; overflow: hidden; background: #fbf3e2; } .goalbar i { display: block; height: 100%; background: var(--brass); }
 @media (orientation: landscape) and (max-height: 520px) {
-  .next { top: auto; bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s2)); left: auto; width: min(420px, 60%); justify-content: flex-end; } .stretch { bottom: calc(var(--sab) + 66px); height: 104px; } .lane { height: 66px; } .lane::before { top: 24px; } .plate, .ball { top: 25px; } .plate { width: 46px; height: 46px; } .ball b { top: 19px; font-size: var(--t-s); } .call { bottom: 72px; } .groove, .findcard { top: calc(var(--sat) + 60px); }
+  .crewstrip { left: calc(var(--sal) + 262px); } .nextchip { padding: 3px 8px 5px; } body[data-next] :is(.act, .recenter) { bottom: calc(var(--sab) + var(--s3) + var(--bar-h) + var(--s3)); } .stretch { bottom: calc(var(--sab) + 66px); height: 104px; } .lane { height: 66px; } .lane::before { top: 24px; } .plate, .ball { top: 25px; } .plate { width: 46px; height: 46px; } .ball b { top: 19px; font-size: var(--t-s); } .call { bottom: 72px; } .groove, .findcard { top: calc(var(--sat) + 60px); }
 }
 @media (max-width: 374px) { #bar { gap: 5px; } #bar .tab { padding-inline: 4px; min-width: 44px; } #open-gates { font-size: var(--t-xs); padding-inline: 2px; flex-grow: 2; } .nextchip { padding-inline: 7px; } .nextchip span { font-size: var(--t-xs); } }
+/* a toast has the caption's place while it is up */
+body:has(#toast:not([hidden])) .caption { visibility: hidden; }

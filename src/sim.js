@@ -10,6 +10,7 @@ import { mowRoute, dragRoute, rakeRoute, chalkRoute, waterRoute, routeLength, PA
 import { GameDay } from './gameday.js';
 import { Drive, handPattern, designFidelity, handAxis, handCover, SPLIT_GUIDE } from './drive.js';
 import { HandTool, TOOLS, TOOL_OF, HAND_PACE } from './hand.js';
+import { Me } from './me.js';
 import { Groove, TIP_CAP } from './song.js';
 import { dealFinds, findOf, setDone, BY_ID, SETS, FIND_PAY } from './finds.js';
 export { SPLIT_GUIDE };
@@ -92,7 +93,7 @@ export class Sim {
     this.lastNight = null; this.night = nightWear(null, this.seed, this.day);
     // the song your work plays and the tips it leaves; the lost and found, and what lies on the field today; the next tool in line
     this.groove = new Groove(); this.tips = 0; this.found = {}; this.spots = null; this.nextTool = null;
-    this._crew();
+    this._crew(); this.me = new Me(this);
   }
 
   /** A brand-new park takes its own seed (saved with it): its season's cards, its league, the wear of its nights. */
@@ -105,7 +106,7 @@ export class Sim {
    */
   startDaily(date, owned = {}, gallery = [], frame = null) {
     const seed = dateSeed(date); this.day = 2; this.reseed(seed); this.surface.initWorn(seed); this.tutorial = 5;
-    this.spots = []; this.upgrades = {}; for (const u of UPGRADES) if (u.kind === 'design' && owned[u.id] === true) this.upgrades[u.id] = true;
+    this.spots = []; this.upgrades = {}; for (const u of UPGRADES) if (u.kind === 'design' && owned && owned[u.id] === true) this.upgrades[u.id] = true;
     this.gallery = (Array.isArray(gallery) ? gallery : []).filter((g) => g && typeof g.d === 'string' && g.d.length <= 4000).map((g) => ({ n: cleanName(g.n) || 'Untitled', d: packDesign(unpackDesign(g.d)) })).slice(0, this.gallerySlots()); this.setFrame(frame);
     this.daily = { date, prompt: dailyPrompt(date), t0: 0, done: null }; this.refresh(); return this.daily;
   }
@@ -125,7 +126,7 @@ export class Sim {
   // ---- reading -----------------------------------------------------------------------------------------
 
   refresh() { this.cond = this.surface.stats(this.card.weights); return this.cond; }
-  worker(id) { return id === 'boss' ? (this.drive ? this.drive.boss : null) : this.workers.find((w) => w.id === id); }
+  worker(id) { return id === 'boss' ? (this.drive ? this.drive.boss : this.me.body) : this.workers.find((w) => w.id === id); }
   freeWorker(near) { const free = this.workers.filter((w) => w.state === ST.IDLE); if (!free.length) return null; return near ? free.sort((a, b) => dist([a.x, a.y], near) - dist([b.x, b.y], near))[0] : free[0]; }
   /** A riding mower nobody has out: the green one first, then (once there are two) the old red one. */
   riderSlot() { return !this.equip.rider ? 'rider' : this.upgrades.mower && !this.equip.rider2 ? 'rider2' : null; }
@@ -416,10 +417,21 @@ export class Sim {
     if (guide === 'design' && !countCells(this.design)) return 'Draw something first';
     return null;
   }
-  startDrive(guide) {
+  /**
+   * Go and get something yourself: walk to where it stands and take it out. `key` is a hand job, or 'mow:outfield' for the
+   * riding mower (with a guide). With a tool still in your hands, that goes back first.
+   */
+  fetch(key, guide = null) {
+    const mower = key === 'mow:outfield', why = mower ? this.driveBlocked(guide) : this.handBlocked(key); if (why) return { ok: false, reason: why };
+    if (this.drive) { this.nextTool = key; this.nextGuide = guide; this.emit('queue', { key }); return { ok: true, queued: true }; }
+    const slot = mower ? this.riderSlot() : TOOL_OF[key], at = NAV.park[slot], take = () => { const r = mower ? this.startDrive(guide, true) : this.startHand(key, true); if (!r.ok) this.emit('nofetch', { reason: r.reason }); };
+    if (this.me.near(...at, mower ? 21 : 13)) take(); else this.me.go(at, take, mower ? 14 : 8); return { ok: true, slot };
+  }
+  /** `here`: the mower rolls out from where it is parked, with you just up on the seat (else it starts at the gate). */
+  startDrive(guide, here = false) {
     const owned = this.patternsOwned('outfield').map((p) => p.id); guide = owned.includes(guide) ? guide : null;
     const why = this.driveBlocked(guide); if (why) return { ok: false, reason: why };
-    this._drop(); this.nextTool = null; const slot = this.riderSlot(); this.drive = new Drive(this, guide, slot); this.equip[slot] = 'boss'; if (guide) this.patterns.outfield = guide;
+    this._drop(); this.nextTool = null; const slot = this.riderSlot(); this.drive = new Drive(this, guide, slot, here); this.me.path = null; this.me.seat = null; this.equip[slot] = 'boss'; if (guide) this.patterns.outfield = guide;
     if (this.tutorial === 0) this.tutorial = 1;
     this.emit('drivestart', { worker: this.drive.boss, guide }); return { ok: true };
   }
@@ -462,10 +474,10 @@ export class Sim {
     if (this.drive && this.drive.phase !== 'home') return this.drive.tool ? `You have the ${EQUIP_NAME[this.drive.slot]} out` : 'Park the mower first';
     return null;
   }
-  startHand(key) {
+  startHand(key, here = false) {
     const why = this.handBlocked(key); if (why) return { ok: false, reason: why };
-    if (!this._free()) { this.nextTool = key; return { ok: true, queued: true }; }
-    const slot = TOOL_OF[key]; this.nextTool = null; this.drive = new HandTool(this, slot, this._drop()); this.equip[slot] = 'boss';
+    if (!this._free()) { this.nextTool = key; this.nextGuide = null; return { ok: true, queued: true }; }
+    const slot = TOOL_OF[key]; this.nextTool = null; this.drive = new HandTool(this, slot, this._drop() || (here ? NAV.park[slot] : null)); this.me.path = null; this.me.seat = null; this.equip[slot] = 'boss';
     this.emit('toolstart', { worker: this.drive.boss, key, slot }); return { ok: true };
   }
   /** A hand job you finished: it pays and counts just as when the crew does it. */
@@ -511,7 +523,7 @@ export class Sim {
   /** What the finds have brought to the park for good: 'biscuit', 'lights', 'gnome', 'statue'. */
   gift(id) { const s = SETS.find((x) => x.gift === id); return !!s && setDone(this.found, s.id); }
   /** Where you are, anything lying within reach that shows is yours. */
-  _reach() { const d = this.drive; if (d && d.driving) for (const s of this.spots || []) if (!s.got && Math.hypot(s.x - d.x, s.y - d.y) < 15) this.collect(s); }
+  _reach() { const d = this.drive, p = d ? (d.driving ? d : null) : this.me; if (p) for (const s of this.spots || []) if (!s.got && Math.hypot(s.x - p.x, s.y - p.y) < (d ? 15 : 10)) this.collect(s); }
 
   /** A finished hand stripe: count it, celebrate the first one, tell the page. */
   handStripe(boss, pts, res, len, rolled, raw = len) {
@@ -558,8 +570,8 @@ export class Sim {
   openGates(auto = false) {
     if (this.mode !== 'day') return false;
     const check = this.gateCheck(), early = auto || check.unfinished ? 0 : Math.max(0, this.gate - this.clock); if (!this.dh) this.earlyMin = early;
-    this.workers.forEach((w) => { if (w.job) this.cancel(w.id); }); if (this.drive) this.parkDrive(false); this.handoff = null; this.nextTool = null;
-    this.facts.gateField = check.field; if (this.card.event === 'heat' && this.watered < 1) { this.surface.parch = 1; this.surface.flush(true); }
+    this.workers.forEach((w) => { if (w.job) this.cancel(w.id); }); if (this.drive) this.parkDrive(false); this.handoff = null; this.nextTool = null; this.me.steer(null); this.me.path = null;
+    this.facts.gateField = check.field; if (this.card.event === 'heat' && this.watered < 1) this.surface.parch = 1;
     this.tutorial = 5; this.mode = 'gameday'; this.gameday = new GameDay(this); this.emit('gates', { auto, early }); return true;
   }
   /** The bonus for opening early on a ready field: a little for each half hour. */
@@ -574,7 +586,7 @@ export class Sim {
     if (this.mode !== 'summary') return false;
     // a series under way plays its next game on a day of its own; a finished one hands over to the next season
     const p = this.post; if (p && p.over) this.post = null; else if (p) { p.g++; this.offDays++; }
-    this.day++; this.card = this._cardFor(this.day); if (!this.post && this.card.game === 1) this.season = { w: 0, l: 0 }; this.hand = { list: [], last: null }; this.drive = null; this.groove = new Groove(); this.tips = 0; this.nextTool = null; this._deal();
+    this.day++; this.card = this._cardFor(this.day); if (!this.post && this.card.game === 1) this.season = { w: 0, l: 0 }; this.hand = { list: [], last: null }; this.drive = null; this.groove = new Groove(); this.tips = 0; this.nextTool = null; this.me.reset(); this._deal();
     for (const e in this.equip) this.equip[e] = null; for (const w of this.workers) { w.equip = null; w.rush = 0; }   // a skipped evening leaves nobody holding yesterday's gear
     // a touch-up morning follows a cool night: the grass barely grew, only the worn patches stand out
     this.night = nightWear(this.lastNight, this.seed, this.day);
@@ -595,7 +607,8 @@ export class Sim {
     this.time += dt; if (this.sayT > 0) this.sayT -= dt; for (const w of this.workers) if (w.say && (w.say.t -= dt) <= 0) w.say = null;
     if (this.wet > 0 && this.mode === 'day') this.wet = Math.max(this.cond && this.cond.areas.skin > 0.97 ? 0 : 0.25, this.wet - dt / 240);
     for (const w of this.workers) { w.px = w.x; w.py = w.y; this._worker(w, dt); }
-    if (this.drive) { this.drive.step(dt); if (this.drive.done) { const b = this.drive.boss, slot = this.drive.slot, wait = Object.values(this.jobs).find((j) => j.waitRider && j.equip === slot); this.drive = null; this.equip[slot] = wait ? wait.worker.id : null; if (wait) wait.waitRider = false; this.emit('returned', { worker: b, equip: slot }); if (this.nextTool) { const k = this.nextTool; this.nextTool = null; if (this.mode === 'day') this.startHand(k); } } }
+    if (this.drive) { this.drive.step(dt); if (this.drive.done) { const b = this.drive.boss, slot = this.drive.slot; this.me.land(this.drive.x, this.drive.y, this.drive.h); const wait = Object.values(this.jobs).find((j) => j.waitRider && j.equip === slot); this.drive = null; this.equip[slot] = wait ? wait.worker.id : null; if (wait) wait.waitRider = false; this.emit('returned', { worker: b, equip: slot }); if (this.nextTool) { const k = this.nextTool; this.nextTool = null; if (this.mode === 'day') this.fetch(k, this.nextGuide); } } }
+    else if (this.mode === 'day') this.me.step(dt);
     this._song(dt); if (this.mode === 'day') this._reach();
     if (this.handoff) this._handoffNext();
     if (this.gather && (this.gather.t -= dt) <= 0) { this.gather = null; this.workers.filter((w) => w.state === ST.IDLE).forEach((w) => this._goIdle(w)); }
@@ -606,7 +619,7 @@ export class Sim {
 
   /** The day clock: the light follows it, someone mentions the hour before the gates, and at the card's time they open. */
   _clock(dt) {
-    const before = this.clock; this.clock += dt * DAY.RATE; const mix = this.sunMix(); this.light = mix.golden > 0.5 ? 'golden' : mix.morning > 0.5 ? 'morning' : 'afternoon';
+    const before = this.clock; this.clock += dt * DAY.RATE * (!this.drive && this.me.v > 1.5 ? FEEL.STROLL : 1); const mix = this.sunMix(); this.light = mix.golden > 0.5 ? 'golden' : mix.morning > 0.5 ? 'morning' : 'afternoon';
     const g = this.gate, at = this.card.at, crossed = (t) => before < t && this.clock >= t;
     if (crossed(g - DAY.WARN) && !this.dh) { this.sayT = 0; const w = this.workers.find((o) => o.state === ST.IDLE) || this.workers[0]; this.say(w, 'An hour to the gates, boss.', 3.6); this.emit('hour', {}); }
     if (this.card.event === 'photo' && crossed(at)) { this.facts.photo = (this.cond || this.refresh()).areas.outfield >= 0.97; this.emit('photo', { ok: this.facts.photo }); }

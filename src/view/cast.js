@@ -1,0 +1,98 @@
+// Everybody and everything that moves: puts each worker, machine, ballplayer, bird and bucket of balls where the simulation
+// says it is, in the pose of what it is doing.
+
+import * as T from '../../vendor/three.js';
+import { PAL } from '../config.js';
+import { NAV, region, RG, fenceR, linePt, clamp, lerp } from '../geometry.js';
+import { ST, isRider } from '../sim.js';
+import { seatBeside, SEAT } from '../me.js';
+import { INK, findOf } from '../finds.js';
+import { Dog } from '../keepsakes.js';
+import { Kit } from './kit.js';
+import { Person, CHARS, HELD } from './people.js';
+import { Rider, pushMower, chalker, dragMat, rake, rakeParked, hoseReel, DogRig, CatRig, BirdRig, blimp } from './machines.js';
+import { groundAt } from './ground.js';
+import { FENCE_H, TOWER_H } from './park.js';
+
+const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a)), SITS = new Set(['ride', 'sit']);
+/** Where birds like to sit: [x, y, z]. */
+const PERCH = [[-120, 250, 0], [90, 280, 0], [30, 190, 0], [-60, 330, 0], [150, 210, 0], [-190, 150, 0], ...[-0.6, -0.2, 0.25, 0.62].map((a) => [Math.sin(a) * (fenceR(a) + 1), Math.cos(a) * (fenceR(a) + 1), FENCE_H + 0.7]), [-228, 109, 26], [...linePt(-1, 58, 128), TOWER_H + 4]];
+
+export class Cast {
+  constructor(scene, sim) {
+    this.sim = sim; this.root = new T.Group(); scene.add(this.root); this.people = {}; this.gear = {}; this.players = new Map(); this.finds = {}; this.heads = {}; this.dog = new Dog(); this.walkers = []; this.walkT = 0; this.seatsFor = [];
+    this.cat = { state: 'off', t: 18, a: 0, dir: 1, step: 0, rig: new CatRig() }; this.birds = [0, 1, 2, 3].map((i) => { const p = PERCH[i * 3 % PERCH.length]; return { at: i * 3 % PERCH.length, x: p[0], y: p[1], z: p[2], state: 'perch', t: 4 + i * 5, h: i, rig: this._add(new BirdRig()) }; }); this._add(this.cat.rig); this.dogRig = this._add(new DogRig());
+    this.ball = new Kit().ball(0, 0, 0, 0.95, 0.95, 0.95, '#ffffff', { seg: 12, grad: 0 }).mesh(); this.root.add(this.ball); const k = new Kit(); k.ball(0, 0, 4.6, 1, 1.35, 1.9, '#ffffff', { seg: 8, rows: 6 }); for (const s of [1, -1]) k.rod([0, s * 0.6, 0.4], [0, s * 0.6, 3.2], 0.5, '#8a8f98', { cap: true, seg: 5 }); this.crowd = new T.InstancedMesh(k.geometry(), new T.MeshLambertMaterial({ vertexColors: true }), 48); const h = new Kit(); h.ball(0, 0, 7.4, 1.1, 1.1, 1.15, '#ffffff', { seg: 8, rows: 6, grad: 0 }); this.crowdHeads = new T.InstancedMesh(h.geometry(), new T.MeshLambertMaterial({ vertexColors: true }), 48); for (const m of [this.crowd, this.crowdHeads]) { m.frustumCulled = false; m.count = 0; m.castShadow = true; this.root.add(m); }
+    this.air = blimp(); this.root.add(this.air); this.rope = new Kit().rod([0, 0, 0], [1, 0, 0], 0.09, PAL.weatheredWood).mesh(); this.rope2 = this.rope.clone(); this.root.add(this.rope, this.rope2); const r = new T.TorusGeometry(5, 0.28, 6, 36); r.rotateX(Math.PI / 2); this.ring = new T.Mesh(r, new T.MeshBasicMaterial({ color: PAL.brassYellow })); this.ring.visible = false; this.root.add(this.ring);
+  }
+  _add(rig) { this.root.add(rig.root); return rig; }
+  _person(id) { if (!this.people[id]) this.people[id] = this._add(new Person(CHARS[id], id)); return this.people[id]; }
+  /** A machine or tool, built the first time it is needed (again if the shop has since bettered it). */
+  _gear(e) {
+    const u = this.sim.upgrades, pro = (e === 'rider' && !!u.mower) || (e === 'chalker' && !!u.liner) || (e === 'mat' && !!u.mat), key = e + (pro ? '+' : ''), old = this.gear[e]; if (old && old.key === key) return old; if (old) this.root.remove(old.root);
+    const rig = isRider(e) ? new Rider(pro) : null, root = rig ? rig.root : { push: pushMower, chalker: () => chalker(pro), mat: () => dragMat(pro), rake, hose: hoseReel }[e](); root.rotation.order = 'YXZ'; this.root.add(root); return (this.gear[e] = { key, root, rig, e, h: 0 });
+  }
+  _put(o, x, y, h, z = groundAt(x, y)) { o.position.set(x, z, -y); o.rotation.y = h; o.visible = true; }
+
+  /** Draw one frame of everybody. `me` gets where you are, for the camera. */
+  update(alpha, dt, simDt, t, o) {
+    const sim = this.sim, still = o.still, gd = sim.gameday, seated = !!gd && gd.phase !== 'clearing' && gd.phase !== 'over' && sim.mode === 'gameday'; for (const e in this.gear) this.gear[e].used = false; this.says = []; this.bars = []; this.rope.visible = this.rope2.visible = this.ring.visible = false;
+    // you, and then the crew
+    const boss = sim.worker('boss'), dv = sim.drive; const you = sim.mode === 'title' ? this._titleYou(dt, t, o) : seated ? this._seated('boss', SEAT.at, dt, gd) : this._worker(boss, alpha, dt, t, { ...o, me: !dv, seat: !dv && sim.me.seat, h: dv ? dv.h : sim.me.h, v: dv ? dv.v : sim.me.v }); this.you = you;
+    const away = seated && (gd.phase !== 'stretch'); sim.workers.forEach((w, i) => { if (away && !w.equip && !w.path) this._seated(w.id, seatBeside(i), dt, gd, w); else this._worker(w, alpha, dt, t, o); this._person(w.id).root.visible = !(o.hideCrew); });
+    if (this.sim.daily) sim.workers.forEach((w) => { this._person(w.id).root.visible = !!(w.job || w.path); });
+    // what is parked in the yard
+    for (const e in NAV.park) { if (e === 'rider2' && !sim.upgrades.mower) continue; const held = sim.equip[e], w = held && held !== 'boss' ? sim.worker(held) : null, out = held && (held === 'boss' || (w && w.equip === e)); if (out || (this.gear[e] && this.gear[e].used)) continue; const g = this._gear(e), [x, y] = NAV.park[e]; g.used = true; if (e === 'rake') { this._standRake(x, y); g.root.visible = false; } else { this._put(g.root, x, y, e === 'mat' ? Math.PI / 2 : isRider(e) ? 0 : -Math.PI / 2); g.h = 0; if (g.rig) g.rig.update(0, 0, false, dt, t); } }
+    if (this.leaned) { const h = sim.equip.rake, w = h && h !== 'boss' ? sim.worker(h) : null; this.leaned.visible = !h || !!(w && w.equip !== 'rake'); } for (const e in this.gear) if (!this.gear[e].used) this.gear[e].root.visible = false;
+    this._players(alpha, dt, gd); this._animals(dt, simDt, t, still); this._arrivals(simDt, gd); this._finds(t, still); this._blimp(dt, t, gd, still);
+    const b = gd && gd.ball; this.ball.visible = !!b; if (b) this.ball.position.set(b.x, b.z + 1, -b.y);
+    const sel = o.selected && sim.worker(o.selected), p = sel && sel.id !== 'boss' && this.heads[sel.id]; if (p && !away) { this.ring.visible = true; this.ring.position.set(p.x, groundAt(p.x, p.y) + 0.35, -p.y); this.ring.scale.setScalar(isRider(sel.equip) ? 2.3 : 1); if (sel.job && sel.state === ST.WORKING) this.bars.push({ x: p.x, y: p.y, z: p.z + 2.6, v: sim.jobProgress(sel.job) }); }
+  }
+  _standRake(x, y) { if (!this.leaned) { this.leaned = rakeParked(); this.root.add(this.leaned); this.leaned.position.set(x, 0, -y); this.leaned.rotation.set(0.0, 0, -0.16); } }
+  _titleYou(dt, t, o) { const [x, y] = o.titleAt, g = this._gear('rider'); g.used = true; this._put(g.root, x + 11, y + 15, 0.5); g.rig.update(0, 0, false, dt, t); const P = this._person('boss'); P.drop(); P.update({ x, y, h: o.titleH, pose: 'sip', v: 0, step: 0, dt, z: groundAt(x, y) }); P.hold('mug', 1, HELD.mug); return { x, y, z: 0, h: o.titleH, v: 0, rider: false }; }
+  _seated(id, at, dt, gd, w) { const P = this._person(id), h = Math.atan2(SEAT.look[1] - at[1], SEAT.look[0] - at[0]), z = SEAT.z; P.drop(); P.update({ x: at[0], y: at[1], z, h, pose: 'sit', cheer: gd.cheer > 0.55 || (w && w.cheer > 0), seat: 1.6 - P.c.leg + 0.3, v: 0, step: 0, dt, look: gd.ball ? [clamp(turn(h, Math.atan2(gd.ball.y - at[1], gd.ball.x - at[0])), -1, 1), 0] : null }); if (w && w.say && w.say.t > 0) this.says.push({ x: at[0], y: at[1], z: z + 11, text: w.say.text, t: w.say.t }); this.heads[id] = { x: at[0], y: at[1], z: z + 9 }; return { x: at[0], y: at[1], z, h, v: 0, rider: false }; }
+
+  _worker(w, alpha, dt, t, o) {
+    const sim = this.sim, P = this._person(w.id), x = lerp(w.px, w.x, alpha), y = lerp(w.py, w.y, alpha), z = groundAt(x, y), me = w.id === 'boss', has = w.equip; let h = o.h != null && me ? o.h : Math.atan2(w.heading[1], w.heading[0]); if (!me && o.selected === w.id && w.state === ST.IDLE && !w.moving && Math.hypot(this.you.x - x, this.you.y - y) < 24) h = Math.atan2(this.you.y - y, this.you.x - x);   // spoken to, they turn to you
+    const step = w.step, rate = me ? 60 : isRider(has) ? 5 : 9;
+    if (P.h == null || Math.hypot(x - P.px, y - P.py) > 40) P.h = h; const was = P.h, d = turn(P.h, h); P.h += me ? d : clamp(d, -rate * dt, rate * dt); const w0 = dt > 0 ? turn(was, P.h) / dt : 0; P.w = (P.w || 0) + (w0 - (P.w || 0)) * Math.min(1, dt * 9); h = P.h; const gone = P.px == null ? 0 : Math.hypot(x - P.px, y - P.py); P.px = x; P.py = y; const v = me && o.v != null ? o.v : (P.v = (P.v || 0) + ((dt > 0 && gone < 40 ? gone / dt : 0) - (P.v || 0)) * Math.min(1, dt * 10));
+    const cx = Math.cos(h), cy = Math.sin(h), cheer = w.cheer > 0; let pose = cheer ? 'cheer' : w.pose, rider = false, base = { x, y, z, h, v: w.moving || (me && v > 1.5) ? Math.max(v, 2) : 0, step, dt, hop: w.hop > 0 ? w.hop : 0 }; P.drop();
+    if (isRider(has)) { const g = this._gear(has); g.used = true; this._put(g.root, x, y, h, z); const cut = me ? !!(sim.drive && sim.drive.blades) : !!w.working; g.rig.update(w.moving ? v : 0, P.w, cut, dt, t, [1, -1].map((s) => [9, 13].some((o) => region(x + cx * 5 - cy * s * o, y + cy * 5 + cx * s * o) === RG.OUT))); const [bx, bz] = g.rig.seat; base = { ...base, x: x + cx * bx, y: y + cy * bx, seat: 5.05 + bz * 0 - P.c.leg + 0.55, turn: P.w }; pose = 'ride'; if (cheer) pose = 'ride'; rider = true; P.update({ ...base, pose, v: 0 }); }
+    else {
+      const seat = o.seat && me ? o.seat : null; if (has && this._gear(has)) { const g = this.gear[has]; g.used = true; const roll = g.root.wheels || (g.root.drum && []);
+        if (has === 'mat') { const d2 = sim.drive, mx = me && d2 && d2.mx != null ? lerp(d2.px ?? d2.mx, d2.mx, alpha) : x - cx * 12, my = me && d2 && d2.mx != null ? lerp(d2.py ?? d2.my, d2.my, alpha) : y - cy * 12, a = Math.atan2(y - my, x - mx); this._put(g.root, mx, my, a, 0.02); const hand = [x - cx * 1.5 + cy * 2.1, y - cy * 1.5 - cx * 2.1, z + 5]; for (const [rope, s] of [[this.rope, 1], [this.rope2, -1]]) { const q = [mx + Math.cos(a) * 3.2 - Math.sin(a) * s * g.root.edge * 0.4, my + Math.sin(a) * 3.2 + Math.cos(a) * s * g.root.edge * 0.4, 0.6]; this._rope(rope, hand, q); } pose = cheer ? 'cheer' : 'drag'; }
+        else if (has === 'rake') { const work = me ? !!(sim.drive && sim.drive.load > 0.02) || (sim.drive && sim.drive.driving && v > 2) : w.working && w.state === ST.WORKING; pose = cheer ? 'cheer' : work ? 'rake' : w.moving ? 'carry' : 'lean'; const s = pose === 'rake' ? Math.sin(v > 1.5 ? step / 7 * Math.PI * 2 : P.t * 4.6) : 0, r = g.root; if (pose === 'rake') { this._put(r, x + cx * (3 + s * 1.1), y + cy * (3 + s * 1.1), h, z + 4.9); r.rotation.z = -0.02; } else if (pose === 'carry') { this._put(r, x - cx * 0.4 + cy * 1.7, y - cy * 0.4 - cx * 1.7, h, z + 7.6); r.rotation.z = 0.72; } else { this._put(r, x + cx * 2.6 - cy * 0.6, y + cy * 2.6 + cx * 0.6, h, z + 6.2); r.rotation.z = 2.12; } }
+        else { this._put(g.root, x, y, h, z); if (roll) for (const q of roll) q.rotation.z -= gone / (q.r || 1); if (g.root.drum) g.root.drum.rotation.z -= gone * (w.working || (me && sim.drive && sim.drive.blades) ? 1.4 : 0.5); pose = cheer ? 'cheer' : has === 'chalker' ? 'chalk' : 'push'; } }
+      else if (seat) { pose = 'sit'; base.z = z + seat.z - 1.8; base.seat = 1.8 - P.c.leg + 0.3; base.x = x - cx * 0.2; base.y = y - cy * 0.2; }
+      else if (me) pose = cheer ? 'cheer' : this.petting > 0 ? 'pet' : 'stand'; else if (w.moving) pose = cheer ? 'cheer' : 'walk'; else if (w.state === ST.COLLECT) pose = 'stand';
+      if (pose === 'sip') P.hold('mug', 1, HELD.mug); P.update({ ...base, pose, look: me && o.lookAt ? o.lookAt : null });
+    }
+    this.heads[w.id] = { x: base.x, y: base.y, z: z + (rider ? 15.5 : P.c.leg + P.c.tor + (P.c.straw ? 6 : 5.4)) }; if (w.say && w.say.t > 0) this.says.push({ ...this.heads[w.id], text: w.say.text, t: w.say.t }); return { x, y, z, h, v, rider, w: P.w };
+  }
+  _rope(m, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz); m.visible = true; m.position.set(a[0], a[2], -a[1]); m.scale.set(L, 1, 1); m.rotation.set(0, Math.atan2(dy, dx), Math.asin(dz / L), 'YZX'); }
+
+  _players(alpha, dt, gd) {
+    const live = new Set(), opp = gd ? gd.opp.color : null; if (gd) for (const a of gd.actors) { live.add(a.id); let P = this.players.get(a.id); const key = a.team === 'home' ? 'home' : 'away' + opp; if (!P) { P = this._add(new Person(a.team === 'home' ? CHARS.home : { ...CHARS.away, cap: opp, stripe: opp, belt: opp }, key)); P.h = Math.PI / 2; this.players.set(a.id, P); } const x = lerp(a.px, a.x, alpha), y = lerp(a.py, a.y, alpha), bat = a.role === 'BAT', plate = Math.hypot(x, y) < 12, field = !bat && !a.role.startsWith('R');
+      const want = a.moving ? Math.atan2(a.to[1] - y, a.to[0] - x) : bat && plate ? 0.35 : field && a.role !== 'C' ? Math.atan2(-y, -x) : a.role === 'C' ? Math.PI / 2 : Math.atan2(MIDY - y, -x); P.h += turn(P.h, want) * Math.min(1, dt * 9); const pose = a.moving ? 'walk' : a.pose === 'swing' ? 'swing' : a.pose === 'throw' ? 'throw' : bat && plate ? 'bat' : a.role === 'C' ? 'crouch' : field && a.role !== 'P' ? 'ready' : 'stand'; P.update({ x, y, z: groundAt(x, y), h: P.h, pose, v: a.moving ? a.speed : 0, step: a.step, dt, quick: pose === 'swing' ? 26 : 12 }); if (bat && !a.moving) P.hold('bat', 1, HELD.bat); else if (field) P.hold('glove', 0, HELD.glove); else P.drop(); }
+    for (const [id, P] of this.players) if (!live.has(id)) { this.root.remove(P.root); this.players.delete(id); }
+  }
+  _animals(dt, simDt, t, still) {
+    const sim = this.sim, has = sim.gift('biscuit'), D = this.dog; this.dogRig.root.visible = !!has; if (this.petting > 0) this.petting -= dt; if (has) { if (simDt > 0) D.tick(simDt, sim); const dx = D.x - (D.lx ?? D.x), dy = D.y - (D.ly ?? D.y); D.lx = D.x; D.ly = D.y; if (D.h == null) D.h = 0; const y = this.you, want = Math.hypot(dx, dy) > 0.02 ? Math.atan2(dy, dx) : y ? Math.atan2(y.y - D.y, y.x - D.x) : D.h; D.h += turn(D.h, want) * Math.min(1, dt * 9); this.dogRig.update({ x: D.x, y: D.y, z: 0, h: D.h, step: D.step, moving: D.moving, sit: !D.moving && !D.nose, nose: D.nose, happy: D.petT > 0 || D.nose }, t, dt); }
+    const c = this.cat, r = c.rig.root; if (!still) { if (c.state === 'off') { if ((c.t -= dt) <= 0 && sim.mode !== 'gameday') { c.dir = Math.random() < 0.5 ? 1 : -1; c.a = -c.dir * Math.PI / 4; c.sitAt = (Math.random() - 0.5) * 0.9; c.state = 'walk'; } } else if (c.state === 'walk') { c.a += c.dir * dt * 0.03; c.step += dt * 11; if (!c.sat && (c.dir > 0 ? c.a >= c.sitAt : c.a <= c.sitAt)) { c.state = 'sit'; c.t = 9 + Math.random() * 14; c.sat = true; } if (Math.abs(c.a) > Math.PI / 4) { c.state = 'off'; c.sat = false; c.t = 50 + Math.random() * 60; } } else if ((c.t -= dt) <= 0) c.state = 'walk'; }
+    r.visible = c.state !== 'off'; if (r.visible) { const q = fenceR(c.a) + 1.1, sit = c.state === 'sit'; r.position.set(Math.sin(c.a) * q, FENCE_H + 0.7 + (sit ? 0 : Math.abs(Math.sin(c.step)) * 0.15), -Math.cos(c.a) * q); r.rotation.y = sit ? -c.a - Math.PI / 2 : -c.a + (c.dir > 0 ? 0 : Math.PI); c.rig.sit.visible = sit; c.rig.walk.visible = !sit; }
+    for (const b of this.birds) { b.t -= dt; if (b.state === 'perch') { const y = this.you, near = b.z < 4 && ((y && y.v > 2 && Math.hypot(y.x - b.x, y.y - b.y) < 36) || sim.workers.some((w) => w.moving && Math.hypot(w.x - b.x, w.y - b.y) < 34)); if (b.t <= 0 || near) { let n = Math.floor(Math.random() * PERCH.length); for (let i = 0; i < PERCH.length && (n === b.at || this.birds.some((q) => q !== b && q.at === n)); i++) n = (n + 1) % PERCH.length; b.from = [b.x, b.y, b.z]; b.at = n; b.state = 'fly'; b.dur = clamp(Math.hypot(PERCH[n][0] - b.x, PERCH[n][1] - b.y) / 85, 1.6, 5); b.t = b.dur; b.h = Math.atan2(PERCH[n][1] - b.y, PERCH[n][0] - b.x); } } else { const p = PERCH[b.at], k = clamp(1 - b.t / b.dur, 0, 1), e = k * k * (3 - 2 * k); b.x = lerp(b.from[0], p[0], e); b.y = lerp(b.from[1], p[1], e); b.z = lerp(b.from[2], p[2], e) + Math.sin(k * Math.PI) * 30; if (k >= 1) { b.state = 'perch'; b.t = 6 + Math.random() * 14; } } b.rig.update(b.x, b.y, b.z, b.h, b.state === 'fly', still ? 0 : t + b.h); b.rig.root.visible = true; }
+  }
+  /** People coming in through the front gate for the game. */
+  _arrivals(simDt, gd) {
+    const L = this.walkers, on = gd && ['clearing', 'dusk', 'lights'].includes(gd.phase); if (on && simDt > 0 && L.length < 46 && (this.walkT -= simDt) <= 0) { this.walkT = 0.14 + Math.random() * 0.3; const s = Math.random() < 0.5 ? -1 : 1, a = Math.random(); L.push({ x: s * (2 + Math.random() * 9), y: -165 - Math.random() * 24, way: [[s * (3 + a * 7), -120], [s * (24 + a * 52), -100 - a * 10]], i: 0, c: [PAL.brickRed, PAL.fadedNavy, PAL.sunFadedOrange, PAL.skyBlue, PAL.brassYellow, PAL.vintageCream, '#4f7a52'][Math.floor(Math.random() * 7)], k: Math.random() < 0.5 ? PAL.skin : PAL.skinDeep, st: Math.random() * 9, sp: 20 + Math.random() * 9 }); }
+    const M = new T.Matrix4(), Q = new T.Quaternion(), Y = new T.Vector3(0, 1, 0), V = new T.Vector3(), S = new T.Vector3(1, 1, 1), C = new T.Color(); for (let i = L.length - 1; i >= 0; i--) { const f = L[i], p = f.way[f.i], dx = p[0] - f.x, dy = p[1] - f.y, d = Math.hypot(dx, dy), go = f.sp * simDt; if (!gd || (d <= go && ++f.i >= f.way.length)) { L.splice(i, 1); continue; } f.x += dx / (d || 1) * Math.min(d, go); f.y += dy / (d || 1) * Math.min(d, go); f.st += go; f.h = Math.atan2(dy, dx); }
+    L.forEach((f, i) => { M.compose(V.set(f.x, Math.abs(Math.sin(f.st * 0.45)) * 0.5, -f.y), Q.setFromAxisAngle(Y, f.h || 0), S); this.crowd.setMatrixAt(i, M); this.crowdHeads.setMatrixAt(i, M); this.crowd.setColorAt(i, C.set(f.c)); this.crowdHeads.setColorAt(i, C.set(f.k)); }); for (const m of [this.crowd, this.crowdHeads]) { m.count = L.length; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+  /** A lost thing showing in the short grass: its little picture stood up in blocks, turning slowly so it catches your eye. */
+  _finds(t, still) {
+    const sim = this.sim, live = new Set(); this.glints = []; if (sim.mode === 'day') for (const s of sim.spots || []) { if (s.got || !sim.spotShown(s)) continue; live.add(s.id); let m = this.finds[s.id]; if (!m) { const art = findOf(s.id).art, k = new Kit(); for (let j = 0; j < 10; j++) for (let i = 0; i < 10; i++) { const c = INK[art[j][i]]; if (c) k.box(0, (i - 4.5) * 0.36, (9 - j) * 0.36, 0.6, 0.365, 0.365, c, { grad: 0 }); } m = this.finds[s.id] = k.mesh(); this.root.add(m); } m.position.set(s.x, 1.2 + (still ? 0 : Math.sin(t * 2.2 + s.x) * 0.35), -s.y); m.rotation.y = still ? 0.6 : t * 0.9 + s.x; this.glints.push(s); }
+    for (const id in this.finds) if (!live.has(id)) { this.root.remove(this.finds[id]); this.finds[id].geometry.dispose(); delete this.finds[id]; }
+  }
+  _blimp(dt, t, gd, still) { const on = this.sim.mode === 'title' || (gd && gd.phase !== 'clearing'); this.air.visible = !!on && !(gd && gd.phase === 'blimp'); if (!on) { this.bx = null; return; } if (this.bx == null) this.bx = this.sim.mode === 'title' ? -90 : -420; const hold = gd && gd.phase === 'lights', want = hold ? 60 : 460; this.bx += Math.sign(want - this.bx) * Math.min(Math.abs(want - this.bx), dt * (hold ? 46 : 8)); if (!hold && this.bx >= 459) this.bx = -460; this.air.position.set(this.bx, 210 + (still ? 0 : Math.sin(t * 0.5) * 4), -500); this.air.rotation.set(0, 0, still ? 0 : Math.sin(t * 0.4) * 0.03); this.blimpAt = { x: this.bx, y: 500, z: 210 }; }
+}
+const MIDY = 70;

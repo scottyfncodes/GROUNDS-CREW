@@ -1,7 +1,7 @@
 // The interface: a compact top bar, a bottom bar, one small sheet at a time. The stadium stays the subject.
 import { UPGRADES, PATTERNS, PAY, SEASON_GAMES, EVENTS, DAY, SKILL, PAL, SAVE_VERSION, DESIGN } from './config.js';
 import { clockText, seasonNews } from './season.js';
-import { AREAS } from './geometry.js';
+import { AREAS, NAV } from './geometry.js';
 import { JOBS, JOB_OF_AREA, ST, isRider, SPLIT_GUIDE, localDate, dailyPrompt } from './sim.js';
 import { STAMPS, stamp, emptyDesign, countCells, PAINTABLE, COLS, ROWS, cellCenter, History, letters, cleanLetters, shareCode, readShare, unpackDesign, flatten, LETTERS_MAX, NAME_MAX } from './design.js';
 import { region, RG } from './geometry.js';
@@ -14,6 +14,7 @@ import { makePostcard, sharePostcard } from './postcard.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const X = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15"/></svg>';
+const touch = matchMedia('(pointer: coarse)').matches;
 const gem = '<i class="gem" aria-hidden="true"></i>';
 const UNDO = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4L3 8l4 4"/><path d="M3 8h8.5a5 5 0 0 1 0 10H8"/></svg>';
 /** The drawing pad: canvas pixels a square (the canvas is scaled to the sheet), the most it zooms, and the brushes in squares. */
@@ -47,7 +48,7 @@ export class UI {
     this.titleDaily();
     click('tab-crew', () => this.toggle('crew')); click('tab-tasks', () => this.toggle('tasks')); click('tab-shop', () => this.toggle('shop')); click('chip-field', () => this.toggle('tasks'));
     click('settings', () => this.toggle('settings')); click('pause', () => g.togglePause()); click('speed', () => g.cycleSpeed());
-    click('open-gates', () => this.gates()); click('d-park', () => g.park()); click('d-guide', () => { const d = g.sim.drive; if (d) d.showGuide = !d.showGuide; }); click('today', () => { this.hideCard(); this.open('tasks'); }); click('skip', () => g.skipGame()); click('recenter', () => { const m = $('recenter').dataset.mode; if (m === 'wide') g.setDirector(false); else if (m === 'follow') g.setDirector(true); else g.renderer.reset(); });
+    click('open-gates', () => this.gates()); click('d-park', () => g.park()); click('d-guide', () => { const d = g.sim.drive; if (d) d.showGuide = !d.showGuide; }); click('today', () => { this.hideCard(); this.open('tasks'); }); click('skip', () => g.skipGame()); click('recenter', () => g.renderer.reset()); click('map', () => { this.close(); this.showMap(!this.mapOn); }); click('act', () => g.act());
     $('crewstrip').addEventListener('click', (e) => { const b = e.target.closest('[data-w]'); if (!b) return; g.sound.unlock(); g.sound.click(); const w = g.sim.worker(b.dataset.w); if (!w) return; if (w.state === ST.IDLE) this.open('tasks', { worker: w.id }); else this.openWorker(w.id); });
     $('next').addEventListener('click', (e) => { const b = e.target.closest('[data-key]'); if (!b || b.disabled) return; g.sound.unlock(); g.sound.click(); const { who, key } = b.dataset; if (who === 'you') { if (key === 'mow:outfield') g.drive(g.sim.patterns.outfield); else g.hand(key); } else { const res = g.sim.assign(who, key); if (!res.ok) this.toast(res.reason); else g.saveSoon(); } });
     click('finds', () => this.toggle('finds')); click('findcard', () => { $('findcard').hidden = true; this.findT = 0; if (!driving()) this.open('finds'); }); const driving = () => g.sim.drive && g.sim.drive.phase !== 'home';
@@ -59,8 +60,11 @@ export class UI {
     this.bindPad();
     addEventListener('keydown', (e) => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; const k = e.key;
       if (g.sim.mode === 'title' && (k === ' ' || k === 'Enter')) { e.preventDefault(); g.sound.unlock(); g.start(); return; }
-      if (k === 'Escape') this.close(); else if (k === ' ') { e.preventDefault(); if (!e.repeat && !g.sing()) g.togglePause(); } else if (k === '1' || k === '2' || k === '4') g.setSpeed(+k); else if (k === '0') g.renderer.reset();
-      else if (g.sim.mode === 'day' && !e.target.closest('button, a')) { const kk = k.toLowerCase(); if (k === 'Enter' || kk === 't') this.toggle('tasks'); else if (kk === 'c') this.toggle('crew'); else if (kk === 's') this.toggle('shop'); else if (kk === 'g') this.gates(); }
+      const kk = k.toLowerCase(), field = !e.target.closest('button, a, .sheet');
+      if (k === 'Escape') { if (this.kind) this.close(); else { this.showMap(false); g.renderer.reset(); } } else if (kk === 'p') g.togglePause(); else if (k === '1' || k === '2' || k === '4') g.setSpeed(+k);
+      else if (g.sim.mode === 'gameday' && k === ' ') { e.preventDefault(); if (!e.repeat) g.sing(); }
+      else if (g.sim.mode === 'day' && (kk === 'e' || (field && (k === 'Enter' || k === ' ')))) { e.preventDefault(); if (!e.repeat && !this.kind) g.act(); }
+      else if (g.sim.mode === 'day' && kk === 'm') { this.close(); this.showMap(!this.mapOn); } else if (g.sim.mode === 'day') { if (kk === 't') this.toggle('tasks'); else if (kk === 'c') this.toggle('crew'); else if (kk === 'b') this.toggle('shop'); else if (kk === 'g') this.gates(); }
       else if (g.sim.mode === 'summary' && k === 'Enter') g.nextDay(); else if (g.sim.mode === 'gameday' && k === 'Enter') g.skipGame(); });
   }
 
@@ -89,13 +93,16 @@ export class UI {
     if (sim.handoff) { key += 'q'; h += `<button class="crewchip" type="button" disabled><b>Your lanes</b><span>Next free hand</span></button>`; }
     if (this.cache.strip !== key) { this.cache.strip = key; el.innerHTML = h; }
   }
-  open(kind, ctx = {}) { this.kind = kind; this.ctx = ctx; this.render(); const s = $('sheet'); s.hidden = false; s.dataset.kind = kind; s.scrollTop = 0; this.sync(); this.game.reframe(); }
+  open(kind, ctx = {}) { this.kind = kind; this.ctx = ctx; this.render(); const s = $('sheet'); s.hidden = false; s.dataset.kind = kind; s.scrollTop = 0; this.game.input.release(); this.sync(); this.game.reframe(); }
   close() { if (!this.kind) return; this.kind = null; this.ctx = null; $('sheet').hidden = true; delete $('sheet').dataset.kind; this.sync(); this.game.reframe(); }
+  /** The park from above: yours to look over and pick from, until you go back to walking it. */
+  showMap(on) { this.mapOn = !!on && this.game.sim.mode === 'day'; if (this.mapOn) { this.game.input.release(); this.game.renderer.follow = null; } this.sync(); this.game.reframe(); }
   /** How much of the bottom of the screen the open sheet covers (portrait), so the park can be framed above it. */
   cover() { const s = $('sheet'); if (s.hidden || innerWidth > innerHeight) return 0; return innerHeight - s.getBoundingClientRect().top; }
   sync() {
     const r = this.game.renderer, k = this.kind, c = this.ctx || {};
     r.selected = k === 'area' ? c.area : k === 'worker' ? c.id : c.worker || null; r.preview = k === 'design' ? { area: 'outfield', pattern: 'design' } : k === 'area' && JOBS[JOB_OF_AREA[c.area]].patterned ? { area: c.area, pattern: c.pattern } : null; if (k === 'design') r.selected = null;
+    r.map = !!this.mapOn || k === 'area' || k === 'design'; $('map').setAttribute('aria-pressed', String(!!this.mapOn));   // choosing a part of the field shows the field
     for (const t of ['crew', 'tasks', 'shop']) $('tab-' + t).setAttribute('aria-expanded', String(k === t));
   }
   openArea(areas, worker) { const area = areas[0], sim = this.game.sim; this.open('area', { area, areas, worker: worker || null, pattern: sim.patterns[area] || 'classic' }); }
@@ -143,8 +150,7 @@ export class UI {
       // their specialty, how far training has taken it, and their story so far (the newest line first)
       h += `<p class="skill"><b>Specialty: ${esc(w.specName)}</b> <span class="lv" aria-label="${['Untrained', 'Trained', 'Mastered'][lv]}">${'●'.repeat(lv + 1)}${'○'.repeat(2 - lv)}</span> <span>${Math.round((sim.skill(w.id, SKILL.gear[w.spec][0]) - 1) * 100)}% faster ${{ mow: 'on a mower', drag: 'with the drag mat', lines: 'chalking and raking' }[w.spec]}</span></p>`;
       h += `<div class="storyline"><small>${esc(w.name.toUpperCase())}'S STORY · ${story.length} OF 5</small>${story.slice().reverse().map((t, i) => `<p class="${i ? 'old' : ''}">${esc(t)}</p>`).join('')}</div>`;
-      h += `<div class="actions"><button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${w.id}">${this.game.renderer.follow === w.id ? 'Stop watching' : 'Watch'}</button>${w.job ? `<button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${w.id}">Call it off</button>` : ''}</div>`;
-      if (w.state === ST.IDLE && sim.mode === 'day') h += `<p class="sub" style="text-align:center;margin-top:12px">Tap part of the field to give ${esc(w.name)} a job.</p>`;
+      h += `<div class="actions">${w.state === ST.IDLE && !w.path && sim.mode === 'day' ? `<button class="enamel" type="button" data-act="give" data-arg="${w.id}">Give a job</button>` : ''}<button class="enamel enamel--quiet" type="button" data-act="watch" data-arg="${w.id}">${this.game.renderer.follow === w.id ? 'Stop watching' : 'Watch'}</button>${w.job ? `<button class="enamel enamel--quiet" type="button" data-act="cancel" data-arg="${w.id}">Call it off</button>` : ''}</div>`;
     } else if (this.kind === 'crew') {
       h += this.head('The crew', `${sim.workers.length} on the clock`) + `<div class="rows">${sim.workers.map((w) => `<button class="row" type="button" data-act="worker" data-arg="${w.id}"><span><b>${esc(w.name)}</b><span data-status="${w.id}">${esc(sim.statusOf(w))}</span></span><span class="state">${w.job ? Math.round(sim.jobProgress(w.job) * 100) + '%' : 'Free'}</span></button>`).join('')}</div>`;
     } else if (this.kind === 'tasks') {
@@ -166,15 +172,14 @@ export class UI {
     } else if (this.kind === 'settings') {
       const st = this.game.settings; h += this.head('Settings', `Season ${sim.card.season}, game ${sim.card.game} · all-time ${sim.record.w}–${sim.record.l}`);
       h += `<div class="set"><span>Sound</span><button class="opt" type="button" data-act="mute" aria-pressed="${!st.muted}">${st.muted ? 'Off' : 'On'}</button></div><label class="set"><span>Volume</span><input id="volume" type="range" min="0" max="100" value="${Math.round(st.volume * 100)}" aria-label="Volume"></label>`;
-      h += `<div class="set"><span>Steering</span><span class="seg"><button class="opt" type="button" data-act="steer" data-arg="under" aria-pressed="${st.steer !== 'on'}">Under the mower</button><button class="opt" type="button" data-act="steer" data-arg="on" aria-pressed="${st.steer === 'on'}">On it</button></span></div>`;
-      h += `<div class="set"><span>Camera</span><button class="opt" type="button" data-act="recenter">Whole park</button></div><div class="set"><span>Progress</span><button class="opt" type="button" data-act="${c.confirm ? 'reset-yes' : 'reset'}">${c.confirm ? 'Yes, start over' : 'Start over'}</button></div>`;
+      h += `<div class="set"><span>Camera turns with you</span><button class="opt" type="button" data-act="turns" aria-pressed="${this.game.renderer.auto}">${this.game.renderer.auto ? 'On' : 'Off'}</button></div><div class="set"><span>Progress</span><button class="opt" type="button" data-act="${c.confirm ? 'reset-yes' : 'reset'}">${c.confirm ? 'Yes, start over' : 'Start over'}</button></div>`;
       if (c.confirm) h += `<p class="why">This clears your days, bucks, upgrades and the field. Tap again to confirm.</p>`;
       // save codes: this morning's park as text, to carry to another device
       h += `<div class="set"><span>Save code</span><span class="seg"><button class="opt" type="button" data-act="code-out" aria-pressed="${!!c.code}">Copy code</button><button class="opt" type="button" data-act="code-in" aria-pressed="${!!c.load}">Load a code</button></span></div>`;
       if (c.code) { const d = sim.codeState(); h += `<textarea class="code" readonly aria-label="Your save code" rows="3">${esc(c.code)}</textarea><p class="sub">Your park as of this morning: day ${d.day}, ${d.bucks} Grounds Bucks. Keep the code somewhere safe.</p>`; }
       if (c.load) h += `<textarea class="code" id="code-in" aria-label="Paste a save code" rows="3" placeholder="Paste a code that starts with GC${SAVE_VERSION}."></textarea><button class="enamel" type="button" data-act="code-load">Load this park</button><p class="${c.err ? 'why' : 'sub'}">${esc(c.err || 'This replaces the park on this device. Its morning starts afresh.')}</p>`;
       if (this.game.logo) h += `<div class="logo" role="img" aria-label="GROUNDS CREW, Cloverfield Park">${this.game.logo}</div>`;
-      h += `<p class="about">Tap the field or a groundskeeper. Drag to look around, pinch to zoom, double-tap to see the whole park. Keys: Enter or T tasks, C crew, S shop, G gates, Space pause, 1/2/4 speed.<br><span class="haveanapp-byline" data-haveanapp>GROUNDS CREW <a class="haveanapp-byline__by" href="https://haveanapp.com" rel="noopener" target="_blank">by HaveAnApp</a></span></p>`;
+      h += `<p class="about">${touch ? 'Drag a thumb low on the screen to walk or drive; drag higher up, or with a second finger, to look around. Tap a spot to walk there, a tool to take it out, a groundskeeper to talk.' : 'WASD or arrows to walk and drive, Shift to stroll, drag to look around, wheel to step back. E does the thing in front of you. Click a spot to walk there. Keys: M map, T tasks, C crew, B shop, G gates, P pause, 1/2/4 speed.'}<br><span class="haveanapp-byline" data-haveanapp>GROUNDS CREW <a class="haveanapp-byline__by" href="https://haveanapp.com" rel="noopener" target="_blank">by HaveAnApp</a></span></p>`;
     } else if (this.kind === 'unfinished') {
       const pct = Math.round(c.check.field * 100); h += this.head('Open the gates?', c.check.busy ? 'The crew is still out there.' : `The field is at ${pct}%.`);
       h += `<p class="sub">${c.check.busy ? 'They will put their gear away and clear the field first. ' : ''}${pct < 90 ? 'A rougher field means a smaller craftsmanship bonus, nothing worse.' : 'Looks ready.'}</p><div class="actions"><button class="enamel enamel--quiet" type="button" data-act="close">Keep working</button><button class="enamel" type="button" data-act="gates-yes">Open them</button></div>`;
@@ -188,7 +193,7 @@ export class UI {
       case 'close': this.close(); break;
       case 'area': c.area = arg; c.pattern = sim.patterns[arg] || 'classic'; this.render(); this.sync(); g.reframe(); break;
       case 'pattern': c.pattern = arg; this.render(); this.sync(); break;
-      case 'draw': this.padZ = { s: 1, x: 0, y: 0 }; this.open('design', { worker: c && c.worker, tool: 'dark', brush: 2, tab: 'draw', from: c }); g.renderer.focus([0, 250]); g.renderer.userMoved = false; break;
+      case 'draw': this.padZ = { s: 1, x: 0, y: 0 }; this.open('design', { worker: c && c.worker, tool: 'dark', brush: 2, tab: 'draw', from: c }); break;
       case 'tool': c.tool = arg === 'cross' && !sim.owns('tone2') ? 'dark' : arg; this.render(); break;
       case 'brush': c.brush = BRUSH[arg] ? +arg : 2; this.render(); break;
       case 'ptab': c.tab = arg; c.msg = null; this.render(); break;
@@ -214,21 +219,19 @@ export class UI {
       case 'look': c.look = c.look === arg ? null : arg; this.render(); if (c.look) $('sheet').scrollTop = 0; break;
       case 'drive': g.drive(c.area === 'outfield' ? c.pattern : sim.patterns.outfield); break;
       case 'drive-design': g.drive('design'); break;
-      case 'split': { const who = c.worker || (sim.freeWorker() || {}).id; if (!g.drive(c.pattern)) break; const res = sim.assign(who, 'mow:outfield', c.pattern); if (!res.ok) this.toast(res.reason); g.saveSoon(); break; }
+      case 'split': { const who = c.worker || (sim.freeWorker() || {}).id; g.splitWith = who; if (!g.drive(c.pattern)) g.splitWith = null; break; }
       case 'water': this.open('water', { worker: c && c.worker }); break;
       case 'assign-water': { const res = sim.assign(c.worker || (sim.freeWorker() || {}).id, 'water:grass'); if (res.ok) { this.close(); g.saveSoon(); } else { this.toast(res.reason); this.render(); } break; }
-      case 'steer': g.setSteer(arg); this.render(); break;
       case 'assign': { const key = JOB_OF_AREA[c.area], res = sim.assign(c.worker || (sim.freeWorker() || {}).id, key, c.pattern); if (res.ok) { this.close(); g.saveSoon(); } else { this.toast(res.reason); this.render(); } break; }
       case 'cancel': sim.cancel(arg); this.render(); break;
-      case 'watch': g.renderer.follow = g.renderer.follow === arg ? null : arg; if (g.renderer.follow) { g.renderer.userMoved = true; this.close(); } else { g.renderer.reset(); this.render(); } break;
-      case 'worker': g.renderer.focus([sim.worker(arg).x, sim.worker(arg).y]); this.openWorker(arg); break;
-      case 'goto': g.renderer.focus(AREAS[arg].focus); this.openArea([arg], c && c.worker); break;
+      case 'watch': this.showMap(false); g.renderer.watch(arg); this.close(); break;
+      case 'worker': this.openWorker(arg); break;
+      case 'give': this.open('tasks', { worker: arg }); break;
+      case 'goto': this.openArea([arg], c && c.worker); break;
       case 'buy': if (sim.buy(arg)) { const u = UPGRADES.find((x) => x.id === arg); this.render(); g.saveSoon(); this.toast(u.who ? `${sim.worker(u.who).name}: ${u.name.split(':')[0].toLowerCase()} done.` : `${u.name} is yours.`);
-        // something to see: the camera goes to it (training and the pattern book stay in the shed)
-        const at = { bunting: [0, -90], flowers: [0, -120], ivy: [0, 330], crew3: [-205, 80], tarp: [0, 90], sprinklers: [0, 250], bleachers: [0, 400], scoreboard: [0, 440], upperdeck: [0, -100], mower: [-245, 96], mat: [-215, 96], liner: [-215, 96] }[arg];
-        if (at) { this.close(); g.renderer.focus(at, g.renderer.home.s * (arg === 'bleachers' || arg === 'upperdeck' ? 1.2 : 1.7)); } } break;
+        if (g.renderer.show(arg)) { this.showMap(false); this.close(); } } break;   // something to see: the camera goes to it
       case 'mute': g.setMuted(!g.settings.muted); this.render(); break;
-      case 'recenter': g.renderer.reset(); this.close(); break;
+      case 'turns': g.setDirector(!g.renderer.auto); this.render(); break;
       case 'reset': c.confirm = true; this.render(); break;
       case 'reset-yes': g.resetProgress(); break;
       case 'code-out': g.exportCode().then((code) => { c.code = code; c.load = false; this.render(); const ta = $('sheet').querySelector('textarea.code'); if (ta) ta.select();
@@ -409,7 +412,7 @@ export class UI {
     const n = FINDS.filter((f) => sim.found[f.id]).length, today = (sim.spots || []).length, got = (sim.spots || []).filter((s) => s.got).length;
     let h = this.head('Lost and found', `${n} of ${FINDS.length} found · ${got} of ${today} picked up today`);
     if (this.ctx.look) { const f = FINDS.find((x) => x.id === this.ctx.look); h += `<div class="look"><canvas width="120" height="120" data-find="${f.id}" aria-hidden="true"></canvas><p><b>${esc(f.name)}</b>${esc(f.line)}<small>Found on day ${sim.found[f.id]}</small></p></div>`; }
-    else h += `<p class="sub finds-how">Cut the grass and work the dirt: things turn up. Drive over a glint, or tap it.</p>`;
+    else h += `<p class="sub finds-how">Cut the grass and work the dirt: things turn up. Walk or drive over a glint to pick it up.</p>`;
     for (const s of SETS) { const done = setDone(sim.found, s.id); h += `<p class="group">${esc(s.name)} · ${setCount(sim.found, s.id)} of 6</p><div class="shelf">${FINDS.filter((f) => f.set === s.id).map((f) => { const has = sim.found[f.id]; return `<button type="button" class="slot" data-act="look" data-arg="${f.id}" ${has ? '' : 'disabled'} aria-pressed="${this.ctx.look === f.id}" aria-label="${has ? esc(f.name) : 'Not found yet'}"><canvas width="96" height="96" data-find="${f.id}" ${has ? '' : 'data-dark="1"'}></canvas></button>`; }).join('')}</div><p class="gives ${done ? 'ok' : ''}">${esc(done ? s.done : s.gives)}</p>`; }
     return h;
   }
@@ -445,10 +448,9 @@ export class UI {
     if (this.cardT > 0 && ((this.cardT -= dt) <= 0 || this.kind)) this.hideCard();
     { const on = sim.mode === 'gameday' && sim.gameday && sim.gameday.phase === 'blimp'; if (this.cache.bc !== on) { this.cache.bc = on; const b = $('broadcast'); b.hidden = !on; if (on) { $('bc-look').textContent = sim.gameday.look; const st = sim.gameday.stars; $('bc-stars').textContent = '★'.repeat(st) + '☆'.repeat(3 - st); $('bc-stars').setAttribute('aria-label', `${st} of 3 stars`); const say = sim.gameday.remark; $('bc-say').textContent = say; $('bc-say').hidden = !say; $('bc-say').className = sim.gameday.stripes || ''; } } }
     const gd = sim.gameday, cap = sim.mode === 'gameday' && gd && gd.phase !== 'blimp' ? gd.caption : ''; if (this.cache.cap !== cap) { this.cache.cap = cap; $('caption').textContent = cap; $('caption').hidden = !cap; }
-    // one camera chip: back to the whole park, or back to following the crew
-    { const r = g.renderer, working = sim.workers.some((w) => w.job), zoomed = r.cam.s > r.home.s * 1.12; let mode = '';
-      if (sim.mode === 'day' || sim.mode === 'gameday') { if (r.userMoved || r.follow) mode = 'park'; else if (sim.mode === 'day' && r.director && zoomed) mode = 'wide'; else if (sim.mode === 'day' && !r.director && working) mode = 'follow'; }
-      if (cap || this.toastT > 0 || this.cardT > 0 || (sim.drive && sim.drive.phase !== 'home')) mode = ''; if (this.cache.cam !== mode) { this.cache.cam = mode; const b = $('recenter'); b.hidden = !mode; b.textContent = mode === 'follow' ? 'Follow the crew' : 'Whole park'; b.dataset.mode = mode; } }
+    { const on = !!g.renderer.follow && sim.mode === 'day'; if (this.cache.cam !== on) { this.cache.cam = on; $('recenter').hidden = !on; } }
+    // the action button: what E, or a tap, would do from where you stand
+    { const n = g.paused || this.cardT > 0 ? null : g.nearby(), key = n ? `${n.kind}${n.label}${n.why ? 1 : ''}` : ''; if (this.cache.act !== key) { this.cache.act = key; const b = $('act'); b.hidden = !n; document.body.toggleAttribute('data-act', !!n); if (n) { b.dataset.off = n.why ? '1' : ''; $('act-t').textContent = n.label; } } }
     // onboarding prompts: one line, tied to what is on the field
     let prompt = '', hint = null;
     const dv = sim.drive;
@@ -458,7 +460,7 @@ export class UI {
       const n = sim.hand.list.length, a = cond ? cond.areas : {};
       if (dv.phase === 'out') prompt = sim.tutorial <= 1 ? 'Rolling out to the grass…' : '';
       else if (dv.phase === 'drive') {
-        if (sim.tutorial === 1) prompt = 'Hold a finger ahead of the mower to drive. Lift it to stop.';
+        if (sim.tutorial === 1) prompt = touch ? 'Push up to drive, lean to steer, pull back to swing round.' : 'W drives, A and D steer, S swings you round.';
         else if (sim.tutorial === 2) prompt = n < 4 ? 'That’s a stripe. Turn at the wall, come back beside it.' : 'Keep it steady and the grass sings. Park it any time: the crew will finish.';
         else if (dv.guide === 'design' && dv.showGuide && a.outfield < 0.97) prompt = 'Drive up and down every lane: the deck lays your drawing as you go.';
         else if (dv.guide === 'design' && dv.showGuide && dv.stage === 'trace' && !sim.mowedDesign) prompt = 'Now drive up and down the lanes over your drawing.';
@@ -466,16 +468,17 @@ export class UI {
       }
     } else if (sim.mode === 'day' && !this.kind && !paused && !(this.cardT > 0)) {
       const f = sim.freeWorker(), busy = Object.keys(sim.jobs).length;
-      if (sim.tutorial === 0) { prompt = 'Tap the outfield. You’re driving.'; hint = 'outfield'; }
-      else if (sim.tutorial === 3 && f) { if (cond && cond.areas.outfield < 0.97 && !sim.equip.rider && !sim.jobs['mow:outfield']) { prompt = `${f.name} can finish the outfield. Tap it.`; hint = 'outfield'; } else { prompt = `${f.name} is free. Send somebody out, or pick up a tool yourself.`; hint = 'skin'; } }
+      if (sim.tutorial === 0) { prompt = sim.me.path ? '' : sim.me.near(...NAV.park.rider, 21) ? 'That’s the one. Hop on.' : touch ? 'Walk over to the mower. Drag a thumb down here to go.' : 'Walk over to the mower: WASD to go, drag to look.'; hint = 'outfield'; }
+      else if (sim.tutorial === 3 && f) { if (cond && cond.areas.outfield < 0.97 && !sim.equip.rider && !sim.jobs['mow:outfield']) { prompt = `${f.name} can finish the outfield. Have a word, or find it under Tasks.`; hint = 'outfield'; } else { prompt = `${f.name} is free. Send somebody out, or pick up a tool yourself.`; hint = 'skin'; } }
       else if (sim.tutorial === 4 && sim.doneToday >= 2 && !busy && !sim.equip.rider) prompt = `The gates open at ${clockText(sim.gate, true)} on their own.${this.fitSoon() === 'fits' ? ' Ready sooner? Open early for a little extra.' : ' Or open them yourself when you’re happy.'}`;
       else if (sim.dh && sim.clock < sim.gate - 30) { prompt = `Between games. Touch up the patches before ${clockText(sim.gate, true)}.`; hint = cond && cond.areas.outfield < 0.97 && !sim.equip.rider ? 'outfield' : null; }
-      else if (sim.tutorial >= 5 && sim.clock < DAY.START + 75 && !busy && !sim.equip.rider && sim.card.hero && cond && cond.areas.outfield < 0.97) { prompt = sim.card.hero === 'trace' ? 'Draw for the blimp tonight. Tap the outfield.' : sim.card.hero === 'touchup' ? 'Cool night. Drive out and touch up the worn patches.' : sim.card.event === 'tv' ? 'Cut the outfield yourself: the cameras want rolled stripes.' : 'Tap the outfield to cut it yourself, and send the crew elsewhere.'; hint = 'outfield'; }
-      else if (sim.tutorial >= 5 && sim.designsOpen() && !sim.designsMowed && !sim.jobs['mow:outfield'] && !sim.equip.rider) { prompt = 'New: draw something for the blimp. Tap the outfield.'; hint = 'outfield'; }
+      else if (sim.tutorial >= 5 && sim.clock < DAY.START + 75 && !busy && !sim.equip.rider && sim.card.hero && cond && cond.areas.outfield < 0.97) { prompt = sim.card.hero === 'trace' ? 'Draw for the blimp tonight: Tasks, then the outfield.' : sim.card.hero === 'touchup' ? 'Cool night. Drive out and touch up the worn patches.' : sim.card.event === 'tv' ? 'Cut the outfield yourself: the cameras want rolled stripes.' : 'Take the mower out yourself, and send the crew elsewhere.'; hint = 'outfield'; }
+      else if (sim.tutorial >= 5 && sim.designsOpen() && !sim.designsMowed && !sim.jobs['mow:outfield'] && !sim.equip.rider) { prompt = 'New: draw something for the blimp. Tasks, then the outfield.'; hint = 'outfield'; }
       else if (sim.tutorial >= 5 && !busy && !sim.equip.rider && !sim.dh && cond && cond.field >= 0.9 && sim.gate - sim.clock >= DAY.EARLY_STEP) prompt = `Park’s ready. Open now for a +${Math.min(DAY.EARLY_MAX, Math.floor((sim.gate - sim.clock) / DAY.EARLY_STEP) * DAY.EARLY_PAY)} early bonus.`;
     } else if (paused && sim.mode === 'day' && !this.kind) prompt = 'Paused. The grass will wait.';
+    if (this.mapOn && !this.kind && sim.mode === 'day' && !paused) prompt = sim.daily ? 'Tap the outfield to draw.' : 'Tap a part of the field to give out a job.';
     if (this.promptKey !== prompt) { this.promptKey = prompt; const p = $('prompt'); p.textContent = prompt; p.hidden = !prompt; }
-    g.renderer.hint = this.kind ? null : hint;
+    g.renderer.hint = this.kind ? null : hint; { const m = g.renderer.marks; m.length = 0; if (sim.mode === 'day' && !dv) { if (g.goal) m.push({ x: g.goal[0], y: g.goal[1], z: 2, small: true }); if (sim.tutorial === 0 && !sim.me.near(...NAV.park.rider, 21)) m.push({ x: NAV.park.rider[0], y: NAV.park.rider[1], z: 16 }); } }
     { const on = sim.mode === 'day' && !!dv && dv.phase !== 'home'; if (this.cache.drv !== on) { this.cache.drv = on; $('drivebar').hidden = !on; $('crewstrip').hidden = !on; $('bar').hidden = on; document.body.toggleAttribute('data-driving', on); if (on && this.kind && this.kind !== 'settings') this.close(); }
       if (on) this.strip(sim);
       if (on) { const a = cond ? cond.areas : { outfield: 0 }; let len = 0, ql = 0; for (const s of sim.hand.list) if (s.of) { len += s.len; ql += s.len * s.q; }
@@ -488,7 +491,7 @@ export class UI {
     if (this.findT > 0 && (this.findT -= dt) <= 0) $('findcard').hidden = true;
     { const show = sim.mode === 'day' && !sim.daily && !(this.cardT > 0) && !(this.findT > 0), n = FINDS.filter((f) => sim.found[f.id]).length; if (this.cache.fs !== show) { this.cache.fs = show; $('finds').hidden = !show; } if (this.cache.fn !== n) { this.cache.fn = n; $('finds-n').textContent = n; $('finds').setAttribute('aria-label', `Lost and found: ${n} of ${FINDS.length}`); } }
     this._stretchFrame(dt);
-    if ((this.nextT = (this.nextT || 0) - dt) <= 0 || !!this.kind !== this.cache.nk || g.paused !== this.cache.np) { this.nextT = 0.3; this.cache.nk = !!this.kind; this.cache.np = g.paused; this.nextStrip(sim); }
+    if ((this.nextT = (this.nextT || 0) - dt) <= 0 || !!this.kind !== this.cache.nk || g.paused !== this.cache.np || !!dv !== this.cache.nd) { this.cache.nd = !!dv; this.nextT = 0.3; this.cache.nk = !!this.kind; this.cache.np = g.paused; this.nextStrip(sim); }
     { const raw = !(cond && cond.field >= 0.9); if (this.cache.raw !== raw) { this.cache.raw = raw; $('open-gates').classList.toggle('enamel--quiet', raw); } }   // the gates only call out once the park is ready
     if ((this.tick -= dt) <= 0) { this.tick = 0.4; if (this.kind === 'worker') { const s = $('w-status'); if (s) s.textContent = sim.statusOf(sim.worker(this.ctx.id)); } else if (this.kind === 'tasks' || this.kind === 'crew' || (this.kind === 'area' && sim.jobs[JOB_OF_AREA[this.ctx.area]])) this.render(); }
   }
@@ -500,7 +503,7 @@ export class UI {
     return `<div class="goals">${u ? `<div><span>${can.length ? 'You can buy' : 'Saving for'} <b>${esc(u.name)}</b></span><span>${Math.min(sim.bucks, u.cost)} / ${u.cost}</span>${bar(sim.bucks / u.cost)}</div>` : ''}${near ? `<div><span>Lost and found <b>${esc(near.s.name)}</b></span><span>${near.n} / 6</span>${bar(near.n / 6)}</div>` : ''}</div>`;
   }
   onMode() {
-    const sim = this.game.sim; $('skip').hidden = sim.mode !== 'gameday'; const sum = $('summary');
+    const sim = this.game.sim; if (sim.mode !== 'day') this.showMap(false); $('skip').hidden = sim.mode !== 'gameday'; const sum = $('summary');
     if (sim.mode === 'summary') { const s = sim.summary, row = (r) => `<div><span>${esc(r.label)}</span><b>${gem}${r.v}</b></div>`, ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10 < 4 ? n % 10 : 0] || 'th');
       const table = s.table.map((t, i) => `<div class="${t.us ? 'us' : ''}"><span>${i + 1}</span><span>${esc(t.name)}</span><span>${t.w}–${t.l}</span></div>`).join('');
       // the season's end and the postseason: a top-two finish earns a home series; the series ends in a title or a winter
