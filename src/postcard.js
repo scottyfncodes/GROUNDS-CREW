@@ -26,7 +26,7 @@ export function makePostcard(surface, s) {
   const code = s.code ? codeLines(g, s.code) : null, foot = 62 + (s.daily ? 0 : 44) + (code ? 48 + (code.lines ? code.lines.length * (code.n + 6) : 30) : 0);
   const x0 = -262, x1 = 262, y0 = -34, y1 = 424, fy = 300, fh = Math.min((W - 260) * (y1 - y0) / (x1 - x0), FOOT_Y - foot - fy), fw = fh * (x1 - x0) / (y1 - y0), fx = (W - fw) / 2;
   const si = (x0 - BOUNDS.x0) * RES, sj = (BOUNDS.y1 - y1) * RES, sw = (x1 - x0) * RES, sh = (y1 - y0) * RES;
-  g.save(); g.beginPath(); g.rect(fx, fy, fw, fh); g.clip(); g.fillStyle = PAL.lot; g.fillRect(fx, fy, fw, fh); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(surface.canvas, si, sj, sw, sh, fx, fy, fw, fh);
+  g.save(); g.beginPath(); g.rect(fx, fy, fw, fh); g.clip(); g.fillStyle = PAL.lot; g.fillRect(fx, fy, fw, fh); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(surface.picture(), si, sj, sw, sh, fx, fy, fw, fh);
   const P = (x, y) => [fx + (x - x0) / (x1 - x0) * fw, fy + (y1 - y) / (y1 - y0) * fh], k = fw / (x1 - x0);
   g.fillStyle = PAL.chalkWhite; for (const b of [FIRST, SECOND, THIRD]) { const [px, py] = P(b[0], b[1]); g.save(); g.translate(px, py); g.rotate(Math.PI / 4); g.fillRect(-2.2 * k, -2.2 * k, 4.4 * k, 4.4 * k); g.restore(); }
   { const [px, py] = P(0, 0); g.fillRect(px - 2 * k, py - 2 * k, 4 * k, 4 * k); const [mx, my] = P(MOUND[0], MOUND[1]); g.fillRect(mx - 1.6 * k, my - 0.5 * k, 3.2 * k, 1 * k); }

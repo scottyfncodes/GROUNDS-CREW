@@ -1,6 +1,7 @@
 // The field surface: grids of state (how shaggy the grass is, which way it was cut, how scuffed the dirt is,
-// how much chalk is down) and the shader that turns them into pixels. Tools change the grids only where they
-// touch; the shader repaints only the texels that changed. Nothing here knows about workers or the DOM.
+// how much chalk is down). Tools change the grids only where they touch and mark what they changed, so the 3D ground
+// (src/view/ground.js) sends only those texels to the graphics card. `picture` paints the field flat, for the postcard.
+// Nothing here knows about workers or the DOM.
 
 import { BOUNDS, RES, GW, GH, RG, region, areaIdOf, chalkPaths, CHALK_HALF, MOUND, BASE, FIELDERS, AREAS } from './geometry.js';
 import { PAL, LAY, WEAR, FIELD } from './config.js';
@@ -46,10 +47,8 @@ export class Surface {
     this.bx = new Int8Array(N); this.by = new Int8Array(N);   // grass: the lay before the current pass, so a pass blends once however often it touches a texel
     this.scuff = new Uint8Array(N);   // dirt: 0 groomed .. 255 torn up
     this.chalk = new Uint8Array(N);   // chalk: 0 none .. 255 fresh
-    this.dirty = null;
+    this.dirty = null; this.makeCanvas = makeCanvas || null;
     this._static();
-    this.canvas = makeCanvas ? makeCanvas(GW, GH) : null;
-    if (this.canvas) { this.ctx = this.canvas.getContext('2d'); this.img = this.ctx.createImageData(GW, GH); }
   }
 
   _static() {
@@ -269,13 +268,13 @@ export class Surface {
 
   // ---- shader ------------------------------------------------------------------------------------------
 
-  /** Repaint the texels that changed (or everything) and push them to the canvas. */
-  flush(all) {
-    if (!this.canvas) { this.dirty = null; return; }
-    const rects = all ? [[0, 0, GW - 1, GH - 1]] : this.dirty; if (!rects) return; this.dirty = null;
-    for (const d of rects) this._shade(d);
+  /** The rectangles of texels that changed since the last time you asked, or null: what the park's ground has to redraw. */
+  take() { const d = this.dirty; this.dirty = null; return d; }
+  /** The whole field painted flat, seen straight down, as a canvas: for the postcard. Drawn when asked for. */
+  picture() {
+    if (!this.makeCanvas) return null; if (!this.canvas) { this.canvas = this.makeCanvas(GW, GH); this.ctx = this.canvas.getContext('2d'); this.img = this.ctx.createImageData(GW, GH); }
+    this._shade([0, 0, GW - 1, GH - 1]); return this.canvas;
   }
-
   _shade(d) {
     const [i0, j0, i1, j1] = d, D = this.img.data, { rg, n, lf, mf, lip, ring, rough, lx, ly, scuff, chalk, chalkM, dir, bf } = this, isGrass = (k) => rg[k] >= RG.OUTFIELD && rg[k] <= RG.FOUL;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {

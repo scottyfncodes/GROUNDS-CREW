@@ -10,6 +10,7 @@ import { PATTERN_DIRS, patternLay } from './routes.js';
 import { maskOf, toneAt, cellAt, PAINTABLE } from './design.js';
 
 const TAU = Math.PI * 2;
+const NOSE = 8;   // ft from the seat to the front gang: what meets the wall first
 export const wrap = (a) => { a %= TAU; if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU; return a; };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 /** Angle of a line, folded so a lane and the same lane driven back the other way are one axis (0..PI). */
@@ -28,11 +29,11 @@ let outfieldFt2 = 0;
 const areaFt2 = (surface) => { if (!outfieldFt2) { let n = 0; for (let q = 0; q < surface.area.length; q++) if (surface.area[q] === OUTFIELD) n++; outfieldFt2 = n / 4; } return outfieldFt2; };
 
 export class Drive {
-  constructor(sim, guide, slot = 'rider') {
+  constructor(sim, guide, slot = 'rider', here = false) {
     // `slot`: which mower you took. The green pro is quicker under you (DRIVE_PRO); the old red one runs as it always did
     this.sim = sim; this.guide = guide || null; this.phase = 'out'; this.serialN = 0; this.slot = slot; this.pro = slot === 'rider' && !!sim.upgrades.mower;
-    const [x, y] = NAV.gateOut, h = Math.atan2(NAV.gateIn[1] - y, NAV.gateIn[0] - x);
-    this.x = x; this.y = y; this.h = h; this.v = 22; this.w = 0; this.input = null; this.path = [NAV.gateIn, [-138, 152]]; this.pi = 0;
+    const [x, y] = here ? NAV.park[slot] : NAV.gateOut, h = here ? 0 : Math.atan2(NAV.gateIn[1] - y, NAV.gateIn[0] - x);
+    this.x = x; this.y = y; this.h = h; this.v = here ? 0 : 22; this.w = 0; this.input = null; this.path = (here ? [[-222, 86], [-200, 91], NAV.gateOut] : []).concat([NAV.gateIn, [-138, 152]]); this.pi = 0; this.backed = false;
     this.blades = false; this.load = 0; this.cutRate = 0; this.run = null; this.stopT = 0; this.offT = 0; this.bumpT = 0; this.showGuide = true;
     this.cells = guide === 'design' ? sim.design.slice() : null; this.mask = this.cells ? maskOf(this.cells) : null; this.designName = sim.designName; this.designCells = 0;
     this.boss = { id: 'boss', name: 'You', x, y, px: x, py: y, heading: [Math.cos(h), Math.sin(h)], face: 1, step: 0, moving: true, equip: slot, state: 'DRIVING', cheer: 0, hop: 0, say: null, pose: 'ride', pace: 1, working: false };
@@ -44,7 +45,25 @@ export class Drive {
   get flow() { return Math.min(1.2, Math.max(this.cutRate / 2600, this.blades && this.v > 20 && (CROSSING[this.guide] || this.guide === 'design') ? 0.7 : 0)); }
   /** Where the finger is, in ground feet, or null when it is lifted. */
   steer(p) { this.input = p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null; }
-  park() { if (this.phase === 'home') return; this._endRun(); this.phase = 'home'; this.input = null; const inField = region(this.x, this.y) !== RG.OUT; this.path = (inField ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park[this.slot] || NAV.park.rider]); this.pi = 0; }
+  /**
+   * The stick, as the driver holds it: `a` is how far round from straight ahead it points (left is positive), `m` how far over,
+   * 0 to 1. Ahead is ahead of the mower, so holding it up runs straight; pulled back, it swings round onto the next lane, once.
+   */
+  stick(a, m) {
+    if (!(m > 0)) { this.input = null; this.backed = false; return; } const back = Math.abs(a) > FEEL.DRIVE_UTURN;
+    if (back && !this.backed) { this.backed = true; this.turnRound(a > 0 ? 1 : -1); } else if (!back) this.backed = false;
+    const g = this.h + (back ? 0 : a), d = 4 + FEEL.DRIVE_THROTTLE_FT * m; this.input = [this.x + Math.cos(g) * d, this.y + Math.sin(g) * d];
+  }
+  /** Swing round onto the next lane by itself: to the `side` given (left 1, right -1), or whichever side has grass to cut. */
+  turnRound(side = 0) {
+    if (this.phase !== 'drive' || this.turn) return false; const ax = this.guide === 'arcs' ? null : this.axes(), W = FEEL.RIDER_WIDTH; let a = [Math.cos(this.h), Math.sin(this.h)], free = true;
+    for (const g of ax || []) if (axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.45) { a = g; free = false; }
+    const n = [-a[1], a[0]], at = !free && this.laneAt && this.laneT < 4 ? this.laneAt : [this.x, this.y], u = at[0] * n[0] + at[1] * n[1], fwd = Math.cos(this.h) * a[0] + Math.sin(this.h) * a[1] > 0 ? 1 : -1, r = [a[0] * -fwd, a[1] * -fwd];
+    const to = (s) => (free ? u + s * W : (Math.floor(u / W) + 0.5 + s) * W), open = (s) => { const x = n[0] * to(s) + r[0] * 30 + a[0] * (this.x * a[0] + this.y * a[1]), y = n[1] * to(s) + r[1] * 30 + a[1] * (this.x * a[0] + this.y * a[1]); return region(x, y) !== RG.OUT; };
+    let s = side * fwd; if (!s) { const L = this._long(to(1), n, r), Rr = this._long(to(-1), n, r); s = L !== Rr ? (L ? 1 : -1) : open(1) ? 1 : -1; } if (!open(s) && open(-s)) s = -s;
+    this.turn = { n, ut: to(s), rx: r[0], ry: r[1], auto: true, t: 0 }; return true;
+  }
+  park() { if (this.phase === 'home') return; this.turn = null; this._endRun(); this.phase = 'home'; this.input = null; const inField = region(this.x, this.y) !== RG.OUT; this.path = (inField ? [NAV.gateIn, NAV.gateOut] : []).concat([NAV.park[this.slot] || NAV.park.rider]); this.pi = 0; }
 
   /** The lanes you follow: the guide's, or on a two-way cut split with the crew, just your direction of it. */
   get lanes() { const sp = this.sim.split; return sp && sp.pattern === this.guide && SPLIT_GUIDE[this.guide] ? SPLIT_GUIDE[this.guide] : this.guide; }
@@ -61,7 +80,8 @@ export class Drive {
       else { target = p; if (Math.hypot(p[0] - this.x, p[1] - this.y) < 7) { this.pi++; if (this.pi >= this.path.length) { if (this.phase === 'out') { this.phase = 'drive'; target = null; } else { this.done = true; return; } } } } }
     // steering and throttle
     let e = 0, thr = 0; const ax = this.phase === 'drive' && this.axes();
-    if (target) { const dx = target[0] - this.x, dy = target[1] - this.y, d = Math.hypot(dx, dy); if (d > 2.5) { let want = Math.atan2(dy, dx);
+    if (this.turn && this.turn.auto) { this.turn.t += dt; const g = this._swing(this.h); if (this.turn && this.turn.t > 5) this.turn = null; e = wrap(g - this.h); thr = 1; } // a turn asked for finishes by itself
+    else if (target) { const dx = target[0] - this.x, dy = target[1] - this.y, d = Math.hypot(dx, dy); if (d > 2.5) { let want = Math.atan2(dy, dx);
       // the guide lanes are rails for a thumb that is roughly right: aim within a few degrees of one while you are near its
       // middle and you are drawn onto it and run true along it; further off, the finger has you exactly
       if (ax) { let best = 9, bg = 0, ba = null; for (const a of ax) for (const sg of [1, -1]) { const g = Math.atan2(a[1] * sg, a[0] * sg), dd = wrap(g - want); if (Math.abs(dd) < Math.abs(best)) { best = dd; bg = g; ba = a; } }
@@ -73,7 +93,7 @@ export class Drive {
     const raw = e; if (Math.abs(e) < FEEL.DRIVE_STEADY) e = 0;                                        // steady hands
     // into a turn it eases off only to the speed the tightest turn allows, so a U-turn at the wall is one smooth swing, not a stop
     // the Better Mower is quicker in a straight line
-    const pro = this.pro ? FEEL.DRIVE_PRO : 1, vmax = FEEL.DRIVE_MAX * pro;
+    const pro = this.pro ? FEEL.DRIVE_PRO : 1, vmax = FEEL.DRIVE_MAX * pro * (this.phase === 'home' ? FEEL.DRIVE_HOME : 1);
     const floor = (FEEL.DRIVE_YAW_MAX * FEEL.DRIVE_TURN_R) / vmax, ae = Math.abs(raw), corner = ae <= FEEL.DRIVE_EASE ? 1 : Math.max(floor, 1 - (1 - floor) * (ae - FEEL.DRIVE_EASE) / (Math.PI / 2 - FEEL.DRIVE_EASE)), vt = vmax * thr * corner;
     const acc = vt > this.v ? FEEL.DRIVE_ACCEL * pro : (thr > 0 ? FEEL.DRIVE_BRAKE : FEEL.DRIVE_COAST) * pro; this.v += clamp(vt - this.v, -acc * dt, acc * dt);
     const wmax = Math.min(FEEL.DRIVE_YAW_MAX, Math.max(Math.abs(this.v) / FEEL.DRIVE_TURN_R, this.pinned > 0 ? 1.3 : 0)); let wd = clamp(e * FEEL.DRIVE_STEER, -wmax, wmax);
@@ -89,6 +109,12 @@ export class Drive {
       const slide = sx && (!sy || ax >= ay) ? [nx, this.y, ax] : sy ? [this.x, ny, ay] : null, glance = slide ? slide[2] / Math.max(1e-6, ds) : 0;
       if (this.v > 14 && glance < 0.75 && this.bumpT <= 0) { sim.emit('bump', { x: nx, y: ny }); this.bumpT = 0.8; }
       if (slide && glance > 0.35) { nx = slide[0]; ny = slide[1]; this.v *= Math.pow(0.35, dt); } else { nx = this.x; ny = this.y; this.v = Math.min(this.v, 4); this.pinned = 0.25; }
+    }
+    // the front gang meets the wall before you do: it eases the whole mower back off it, so it can still swing round there
+    for (let i = 0; i < 4 && this.phase === 'drive' && region(nx + ux * NOSE, ny + uy * NOSE) === RG.OUT; i++) {
+      let bx = 0, by = 0; for (let k = 0; k < 16; k++) { const a = k * TAU / 16, c = Math.cos(a), s = Math.sin(a); if (region(nx + ux * NOSE + c * 5, ny + uy * NOSE + s * 5) !== RG.OUT) { bx += c; by += s; } }
+      const L = Math.hypot(bx, by); if (L > 0.01) { bx /= L; by /= L; } else { bx = -ux; by = -uy; } if (region(nx + bx * 0.6, ny + by * 0.6) === RG.OUT) break; nx += bx * 0.6; ny += by * 0.6;
+      const into = -(bx * ux + by * uy); if (into > 0.7) { if (this.v > 14 && this.bumpT <= 0) { sim.emit('bump', { x: nx + ux * NOSE, y: ny + uy * NOSE }); this.bumpT = 0.8; } this.v = Math.min(this.v, 4); this.pinned = 0.25; }
     }
     if (this.pinned > 0) this.pinned -= dt;
     if (this.bumpT > 0) this.bumpT -= dt;
@@ -125,8 +151,12 @@ export class Drive {
       if (lanes === 2 && this._long((Math.floor(u / W) + 0.5 + side) * W, n, [a[0] * back, a[1] * back])) lanes = 1;
       this.turn = { n, ut: (Math.floor(u / W) + 0.5 + side * lanes) * W, rx: a[0] * back, ry: a[1] * back };
     }
+    return this._swing(want);
+  }
+  /** Where to point, coming round onto the new lane; `want` once it is done. */
+  _swing(want) {
     const t = this.turn, off = t.ut - (this.x * t.n[0] + this.y * t.n[1]), g = Math.atan2(t.ry, t.rx);
-    if (Math.abs(wrap(g - this.h)) < 0.2 && Math.abs(off) < 3) { this.turn = null; return want; }
+    if (Math.abs(wrap(g - this.h)) < (t.auto ? 0.06 : 0.2) && Math.abs(off) < (t.auto ? 2 : 3)) { this.turn = null; return want; }
     // the new lane, run back the other way, pursued 30 ft ahead: full lock until the heading comes round, then onto its middle
     const aim = Math.atan2(t.ry * 30 + t.n[1] * off, t.rx * 30 + t.n[0] * off);
     // a turn that has come round only to aim the mower into the wall (a lane that ends in the corner) lets go, and the finger has it again

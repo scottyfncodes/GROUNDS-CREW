@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>GROUNDS CREW · Cloverfield Park</title>
-  <meta name="description" content="GROUNDS CREW by HaveAnApp: look after a little ballpark. Send a tiny grounds crew to mow, drag and chalk Cloverfield Park, then open the gates.">
+  <meta name="description" content="GROUNDS CREW by HaveAnApp: a cozy third-person groundskeeping game. Walk Cloverfield Park, ride the mower, drag the dirt, chalk the lines, then open the gates and take your seat.">
   <meta name="author" content="HaveAnApp">
   <meta name="theme-color" content="#e7dcc3">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,7 +18,7 @@
   <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" sizes="180x180">
   <link rel="manifest" href="manifest.webmanifest">
   <meta property="og:title" content="GROUNDS CREW">
-  <meta property="og:description" content="Look after a little ballpark, one stripe at a time.">
+  <meta property="og:description" content="Walk your own little ballpark. Mow the stripes, chalk the lines, open the gates.">
   <meta property="og:image" content="assets/icons/icon-1024.png">
   <link rel="preload" href="fonts/alfa-slab-one-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/barlow-condensed-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -26,7 +26,8 @@
 </head>
 <body data-mode="loading">
   <main id="park">
-  <canvas id="game" aria-label="Cloverfield Park, seen from above. Tap the field to give the crew a job." role="img" tabindex="0"></canvas>
+  <canvas id="game" aria-label="Cloverfield Park. You are the head groundskeeper: walk with WASD or the arrow keys, or drag a thumb; E does the thing in front of you." role="img" tabindex="0"></canvas>
+  <canvas id="hud" aria-hidden="true"></canvas>
 
   <header class="top" id="top" aria-label="Status">
     <div class="chips">
@@ -60,7 +61,9 @@
   <div class="broadcast" id="broadcast" aria-live="polite" hidden><i class="lb lb--top"></i><i class="lb lb--bot"></i><div class="third"><small><i class="rec"></i>LIVE · FROM THE BLIMP</small><b id="bc-look"></b><span id="bc-stars" aria-label="Rating"></span><em id="bc-say" hidden></em></div></div>
   <p class="caption" id="caption" role="status" aria-live="polite" hidden></p>
   <p class="note prompt" id="prompt" role="status" aria-live="polite" hidden></p>
-  <button class="chip recenter" id="recenter" type="button" hidden>Whole park</button>
+  <button class="chip recenter" id="recenter" type="button" hidden>Back to you</button>
+  <button class="icon mapbtn" id="map" type="button" aria-label="Park map" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21L3 11a12.500 12.500 0 0118 0z"/><path d="M12 21l-4-4.500 4-4.500 4 4.500z"/></svg></button>
+  <button class="enamel act" id="act" type="button" hidden><kbd aria-hidden="true">E</kbd><span id="act-t"></span></button>
 
   <section class="sheet" id="sheet" aria-live="polite" hidden></section>
 

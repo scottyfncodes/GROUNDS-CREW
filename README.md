@@ -1,22 +1,38 @@
 # GROUNDS CREW
 
-A cozy baseball groundskeeping game. You are the head groundskeeper of Cloverfield Park: mow,
-drag, rake and chalk it with your own hands beside a tiny crew, turn up lost things in the grass, then open the gates
-and see it played on.
+A cozy third-person baseball groundskeeping game. You are the head groundskeeper of Cloverfield Park: walk the
+grounds with the camera at your shoulder, climb on the mower, drag, rake and chalk by hand beside a tiny crew, turn up
+lost things in the grass, then open the gates and take your seat in the stands.
 
 Mobile-first (iPhone Safari, portrait), installable as a PWA, works offline after the first visit.
 GROUNDS CREW by HaveAnApp.
 
 ## Run it
 
-It is a static site with no build step and no dependencies.
+It is a static site with no build step. The one dependency, three.js, is a trimmed copy kept in `vendor/`.
 
 ```sh
 npm start          # python3 -m http.server 5173, then open http://localhost:5173
 npm test           # headless simulation tests (node --test)
 node tools/playtest/season.mjs   # plays a season through the UI (needs Playwright and npm start); DAYS=, SHOTS=
-node tools/playtest/perf.mjs     # frame cost on the busiest scenes
+node tools/playtest/perf.mjs     # frame cost on the busiest scenes (PIXELS=0.05 on a machine with no graphics card)
 ```
+
+## Getting about
+
+| | Touch | Keyboard and mouse |
+|---|---|---|
+| Walk, or drive the mower | drag a thumb, low on the screen | WASD or the arrow keys (Shift to stroll) |
+| Look around | drag with the other thumb | drag |
+| Closer, further | pinch | wheel |
+| Use what is beside you | the green button | E, Enter or Space |
+| Walk to a spot, pick a person or a tool | tap it | click it |
+| The whole park, to give out jobs | the field button | M |
+| Tasks, crew, shop, gates, pause | the buttons | T, C, B, G, P |
+
+Walk up to a machine or a tool to take it out, to the crew to talk, to a bench to sit, to Biscuit to say hello. Any job
+picked from a list walks you to its tool first. While you are only walking about, the clock runs slow: looking around
+never costs you the day.
 
 ## How it is put together
 
@@ -33,17 +49,25 @@ node tools/playtest/perf.mjs     # frame cost on the busiest scenes
 | `src/design.js` | Outfield designs: the 8 ft drawing grid in two tones, stamps, lettering, undo, save packing and share codes |
 | `src/postcard.js` | The postcard of the night's field (or the daily blimp's), with the drawing's name and code, shared or saved |
 | `src/season.js` | The 12-game season: tonight's opponent and card, whether the field meets it, the league table |
-| `src/render.js` | Oblique camera and the director that frames the work, scenery, decor, depth sort, particles, four lighting states |
-| `src/sprites.js` | Pixel people and machines drawn from the simulation state |
-| `src/ui.js`, `src/input.js` | The HUD and sheets; tap, pan, pinch, double-tap |
+| `src/me.js` | You on foot: where you can walk, what is solid, what is in reach, benches and your seat for the game |
+| `src/view/stage.js` | The 3D view: decides what the camera is for (follow, map, seat, blimp, a visit) and draws the frame |
+| `src/view/camera.js` | The third-person camera: at your shoulder, keeping clear of walls and roofs, easing between shots |
+| `src/view/ground.js` | The field from the surface grids, and the standing grass around you |
+| `src/view/park.js`, `src/view/sky.js` | The stands, walls, shed, town and what the shop sells; the light through the day |
+| `src/view/people.js`, `src/view/machines.js`, `src/view/cast.js` | The people, the machines and animals, and putting them where the simulation says |
+| `src/view/fx.js`, `src/view/overlays.js`, `src/view/kit.js` | Clippings, dust and speech; pattern previews; the small kit every model is built from |
+| `vendor/three.js` | The parts of three.js the view uses, bundled once from `tools/vendor/three-entry.js` |
+| `src/ui.js`, `src/input.js` | The HUD and sheets; thumb stick, looking, pinch, tap, keys |
 | `src/audio.js` | Recorded ambience and one-shots (Ogg, MP3 for Safari) plus synthesised engine, reel, rake, crowd and an organ stinger library |
 | `src/save.js` | Versioned localStorage save; an unreadable save is set aside, never trusted |
 | `sw.js` | Offline support (network first, cache as fallback) |
 
 The art direction and the integration contract are in [`docs/art-bible.md`](docs/art-bible.md).
 
-Why no Phaser or bundler: the game is one canvas with a custom surface shader and about fifteen small modules.
-A framework would add a megabyte and a build step without drawing a single stripe better.
+Why three.js, and still no bundler: a camera at your shoulder needs real perspective, shadows and depth, and three.js does
+those well. Only the classes the game uses are bundled (573 KB, 144 KB over the wire), and the file is committed, so the
+game itself has no build step. To rebuild it, install `three@0.188` and `esbuild` somewhere outside the repo and run
+`npx esbuild tools/vendor/three-entry.js --bundle --minify --format=esm --legal-comments=none --outfile=vendor/three.js`.
 
 ## The hook: draw it, mow it, show it
 
@@ -145,6 +169,6 @@ Clovers' chance of winning; finish first and a pennant banner goes up on the out
 ## Testing hooks
 
 `window.__game` exposes `state`, `day`, `bucks`, `stats` (grass, dirt, lines, field, stripes), `clock` (minutes, gate,
-light), `crew` (what each groundskeeper is doing), `drive`, `hand` and `test` (`assign`, `advance`, `clockTo`,
+light), `me` (where you stand and what is in reach), `crew` (what each groundskeeper is doing), `drive`, `hand` and `test` (`assign`, `advance`, `clockTo`,
 `finishAll`, `skipGame`, `drive.*`) for automated play and captures; `exportCode()` and `importCode(text)` drive save codes.
 `/?daily` opens the daily blimp directly.
