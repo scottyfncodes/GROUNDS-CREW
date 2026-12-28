@@ -44,15 +44,19 @@ export class Drive {
   /** How much work the deck is doing, for the groove (0 to 1.2): long grass, or, where the pattern crosses itself, fresh stripes. */
   get flow() { return Math.min(1.2, Math.max(this.cutRate / 2600, this.blades && this.v > 20 && (CROSSING[this.guide] || this.guide === 'design') ? 0.7 : 0)); }
   /** Where the finger is, in ground feet, or null when it is lifted. */
-  steer(p) { this.input = p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null; }
+  steer(p) { this.lean = 0; this.input = p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [p[0], p[1]] : null; }
   /**
    * The stick, as the driver holds it: `a` is how far round from straight ahead it points (left is positive), `m` how far over,
-   * 0 to 1. Ahead is ahead of the mower, so holding it up runs straight; pulled back, it swings round onto the next lane, once.
+   * 0 to 1. Up runs straight; how far it is out to the side is how hard the wheel is turned, gently at first; pulled back, it
+   * swings round onto the next lane, once. `aim`: the stick points where to go instead (the camera held still).
    */
-  stick(a, m) {
-    if (!(m > 0)) { this.input = null; this.backed = false; return; } const back = Math.abs(a) > FEEL.DRIVE_UTURN;
-    if (back && !this.backed) { this.backed = true; this.turnRound(a > 0 ? 1 : -1); } else if (!back) this.backed = false;
-    const g = this.h + (back ? 0 : a), d = 4 + FEEL.DRIVE_THROTTLE_FT * m; this.input = [this.x + Math.cos(g) * d, this.y + Math.sin(g) * d];
+  stick(a, m, aim = false) {
+    this.lean = 0; if (!(m > 0)) { this.input = null; this.backed = false; return; } const off = Math.abs(a), back = off > FEEL.STICK_BACK && m > 0.5;
+    // pulled straight back it takes the side with grass to cut; back and to one side, that side
+    if (back && !this.backed) { this.backed = true; this.turnRound(off > 2.75 ? 0 : Math.sign(a)); } else if (off < FEEL.DRIVE_UTURN) this.backed = false;
+    const hard = FEEL.STICK_TURN / FEEL.DRIVE_STEER, over = off > Math.PI / 2 ? m : m * Math.sin(off);
+    if (!this.backed) this.lean = aim ? clamp(a, -hard, hard) : Math.sign(a) * hard * Math.pow(Math.max(0, over - FEEL.STICK_TRUE) / (1 - FEEL.STICK_TRUE), FEEL.STICK_CURVE);
+    const g = this.h + this.lean, d = 4 + FEEL.DRIVE_THROTTLE_FT * m; this.input = [this.x + Math.cos(g) * d, this.y + Math.sin(g) * d];
   }
   /** Swing round onto the next lane by itself: to the `side` given (left 1, right -1), or whichever side has grass to cut. */
   turnRound(side = 0) {
@@ -83,21 +87,21 @@ export class Drive {
     if (this.turn && this.turn.auto) { this.turn.t += dt; const g = this._swing(this.h); if (this.turn && this.turn.t > 5) this.turn = null; e = wrap(g - this.h); thr = 1; } // a turn asked for finishes by itself
     else if (target) { const dx = target[0] - this.x, dy = target[1] - this.y, d = Math.hypot(dx, dy); if (d > 2.5) { let want = Math.atan2(dy, dx);
       // the guide lanes are rails for a thumb that is roughly right: aim within a few degrees of one while you are near its
-      // middle and you are drawn onto it and run true along it; further off, the finger has you exactly
-      if (ax) { let best = 9, bg = 0, ba = null; for (const a of ax) for (const sg of [1, -1]) { const g = Math.atan2(a[1] * sg, a[0] * sg), dd = wrap(g - want); if (Math.abs(dd) < Math.abs(best)) { best = dd; bg = g; ba = a; } }
+      // middle and you are drawn onto it and run true along it; further off, or with the stick leaned, you have it exactly
+      if (ax && !this.lean) { let best = 9, bg = 0, ba = null; for (const a of ax) for (const sg of [1, -1]) { const g = Math.atan2(a[1] * sg, a[0] * sg), dd = wrap(g - want); if (Math.abs(dd) < Math.abs(best)) { best = dd; bg = g; ba = a; } }
         if (Math.abs(best) < FEEL.DRIVE_SNAP) { const n = this.guide === 'arcs' ? [this.x / (Math.hypot(this.x, this.y) || 1), this.y / (Math.hypot(this.x, this.y) || 1)] : [-ba[1], ba[0]], u = this.x * n[0] + this.y * n[1], W = FEEL.RIDER_WIDTH, off = (Math.floor(u / W) + 0.5) * W - u;
           if (Math.abs(off) < FEEL.DRIVE_MAGNET) { const fx = Math.cos(bg) * 30 + n[0] * off, fy = Math.sin(bg) * 30 + n[1] * off; want = Math.atan2(fy, fx); } }
         want = this._uturn(want, target, ax); } else this.turn = null;
       e = wrap(want - this.h); thr = this.phase === 'drive' ? clamp((d - 4) / FEEL.DRIVE_THROTTLE_FT, 0, 1) : 0.75; } } else this.turn = null;
     // pinned at the wall, the driver backs off a touch and cranks it round, so the turn rate has a floor there
-    const raw = e; if (Math.abs(e) < FEEL.DRIVE_STEADY) e = 0;                                        // steady hands
+    const raw = e; if (!this.lean && Math.abs(e) < FEEL.DRIVE_STEADY) e = 0;                                     // steady hands
     // into a turn it eases off only to the speed the tightest turn allows, so a U-turn at the wall is one smooth swing, not a stop
     // the Better Mower is quicker in a straight line
     const pro = this.pro ? FEEL.DRIVE_PRO : 1, vmax = FEEL.DRIVE_MAX * pro * (this.phase === 'home' ? FEEL.DRIVE_HOME : 1);
     const floor = (FEEL.DRIVE_YAW_MAX * FEEL.DRIVE_TURN_R) / vmax, ae = Math.abs(raw), corner = ae <= FEEL.DRIVE_EASE ? 1 : Math.max(floor, 1 - (1 - floor) * (ae - FEEL.DRIVE_EASE) / (Math.PI / 2 - FEEL.DRIVE_EASE)), vt = vmax * thr * corner;
     const acc = vt > this.v ? FEEL.DRIVE_ACCEL * pro : (thr > 0 ? FEEL.DRIVE_BRAKE : FEEL.DRIVE_COAST) * pro; this.v += clamp(vt - this.v, -acc * dt, acc * dt);
     const wmax = Math.min(FEEL.DRIVE_YAW_MAX, Math.max(Math.abs(this.v) / FEEL.DRIVE_TURN_R, this.pinned > 0 ? 1.3 : 0)); let wd = clamp(e * FEEL.DRIVE_STEER, -wmax, wmax);
-    if (ax && Math.abs(raw) < 0.14) { let best = 9, err = 0; for (const a of ax) for (const sg of [1, -1]) { const d = wrap(Math.atan2(a[1] * sg, a[0] * sg) - this.h); if (Math.abs(d) < Math.abs(best)) best = d; } if (Math.abs(best) < 0.07) { err = best; wd += clamp(err * 4, -FEEL.DRIVE_ASSIST, FEEL.DRIVE_ASSIST); } }
+    if (ax && !this.lean && Math.abs(raw) < 0.14) { let best = 9, err = 0; for (const a of ax) for (const sg of [1, -1]) { const d = wrap(Math.atan2(a[1] * sg, a[0] * sg) - this.h); if (Math.abs(d) < Math.abs(best)) best = d; } if (Math.abs(best) < 0.07) { err = best; wd += clamp(err * 4, -FEEL.DRIVE_ASSIST, FEEL.DRIVE_ASSIST); } }
     this.w += clamp(wd - this.w, -FEEL.DRIVE_YAW_ACC * dt, FEEL.DRIVE_YAW_ACC * dt); this.w = clamp(this.w, -wmax, wmax);
     this.h = wrap(this.h + this.w * dt);
     if (ax && !(this.pinned > 0) && !this.turn && ax.some((g) => axisDiff(this.h, Math.atan2(g[1], g[0])) < 0.2)) { this.laneAt = [this.x, this.y]; this.laneT = 0; } else this.laneT = (this.laneT || 0) + dt;
